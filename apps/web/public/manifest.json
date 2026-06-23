@@ -1,0 +1,11 @@
+{
+  "name": "Neuvillette",
+  "short_name": "Neuvillette",
+  "description": "Authenticated proxy browser shell.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f0efeb",
+  "theme_color": "#c56473",
+  "icons": []
+}

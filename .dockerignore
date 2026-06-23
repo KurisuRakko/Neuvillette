@@ -1,0 +1,10 @@
+node_modules
+apps/*/node_modules
+apps/*/dist
+.git
+.env
+.env.*
+.DS_Store
+coverage
+.inspect
+*.tgz

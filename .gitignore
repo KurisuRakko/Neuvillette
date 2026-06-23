@@ -1,0 +1,11 @@
+node_modules/
+apps/*/dist/
+coverage/
+.env
+.env.*
+!.env.example
+.DS_Store
+.inspect/
+*.tgz
+pnpm-debug.log*
+test-results/
