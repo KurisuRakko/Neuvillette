@@ -32,6 +32,8 @@ describe("compatibility classification", () => {
     expect(mapPreflightRiskCodeToKind("akamai_bot_manager")).toBe("bot_protection");
     expect(mapPreflightRiskCodeToKind("imperva_incapsula")).toBe("bot_protection");
     expect(mapPreflightRiskCodeToKind("datadome_challenge")).toBe("bot_protection");
+    expect(mapPreflightRiskCodeToKind("perimeterx_challenge")).toBe("bot_protection");
+    expect(mapPreflightRiskCodeToKind("f5_shape_challenge")).toBe("bot_protection");
     expect(mapPreflightRiskCodeToKind("hcaptcha_challenge")).toBe("captcha");
     expect(mapPreflightRiskCodeToKind("rate_limited")).toBe("rate_limited");
     expect(mapPreflightRiskCodeToKind("access_denied")).toBe("access_denied");

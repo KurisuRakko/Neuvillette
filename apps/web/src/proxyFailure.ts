@@ -6,6 +6,7 @@ export const SECURITY_LEVEL_UNSUPPORTED_CODE = "security_level_unsupported";
 export type ProxyFailureNotice = {
   kind:
     | "security_level_unsupported"
+    | "access_control_challenge"
     | "render_failed"
     | "transport_failed"
     | "initialization_failed";
@@ -16,6 +17,7 @@ export type ProxyFailureNotice = {
   blocking: boolean;
   status?: number;
   url?: string;
+  directUrl?: string;
 };
 
 export type ProxyFailureMessagePayload = {
@@ -37,6 +39,51 @@ function securityUnsupportedNotice(url?: string): ProxyFailureNotice {
     detail: "该站点不支持在当前安全级别下通过代理访问。",
     blocking: true,
     url
+  };
+}
+
+const directAccessRiskCodes = new Set([
+  "cloudflare_challenge",
+  "akamai_bot_manager",
+  "imperva_incapsula",
+  "datadome_challenge",
+  "perimeterx_challenge",
+  "f5_shape_challenge",
+  "hcaptcha_challenge",
+  "recaptcha_challenge",
+  "turnstile_challenge",
+  "sucuri_waf",
+  "cloudfront_waf",
+  "fastly_waf",
+  "barracuda_waf",
+  "generic_waf",
+  "rate_limited",
+  // 嵌入策略限制：服务端建议 open_direct，前端统一显示直接打开按钮
+  "frame_blocked",
+  "csp_frame_ancestors"
+]);
+
+function requiresDirectAccess(risk: ProxyPreflightRisk | undefined): boolean {
+  return Boolean(risk && directAccessRiskCodes.has(risk.code));
+}
+
+function accessControlNotice(
+  diagnosis: Extract<DiagnoseResponse, { ok: true }>,
+  risk: ProxyPreflightRisk,
+  fallbackUrl: string
+): ProxyFailureNotice {
+  const directUrl = diagnosis.finalUrl || diagnosis.url || fallbackUrl;
+  return {
+    kind: "access_control_challenge",
+    title: "需要目标站点验证",
+    message: "目标站点正在进行访问验证或访问控制。",
+    detail:
+      `${risk.message}。Neuvillette 不会自动处理验证；你可以直接打开目标站点，也可以在代理内尝试由你本人完成。`,
+    detailKind: risk.code,
+    blocking: true,
+    status: diagnosis.preflightStatus ?? undefined,
+    url: diagnosis.url || fallbackUrl,
+    directUrl
   };
 }
 
@@ -110,6 +157,10 @@ export function failureNoticeFromDiagnose(
     risk?.code === SECURITY_LEVEL_UNSUPPORTED_CODE
   ) {
     return securityUnsupportedNotice(diagnosis.url || fallbackUrl);
+  }
+
+  if (risk && requiresDirectAccess(risk)) {
+    return accessControlNotice(diagnosis, risk, fallbackUrl);
   }
 
   return null;

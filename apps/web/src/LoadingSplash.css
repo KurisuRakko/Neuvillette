@@ -1,0 +1,158 @@
+/* ============ LoadingSplash —— 代理初始化加载动画 ============ */
+
+.loading-splash {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-neutral-1), transparent 8%),
+      var(--color-neutral-2)
+    );
+  animation: splash-enter 360ms var(--motion-smooth) both;
+}
+
+.loading-splash-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  max-width: min(400px, 100%);
+  text-align: center;
+}
+
+/* ---- MD2 风格圆形不定长进度指示器 ---- */
+
+.loading-spinner {
+  width: 48px;
+  height: 48px;
+  color: var(--color-accent);
+}
+
+.loading-spinner-svg {
+  width: 100%;
+  height: 100%;
+  animation: splash-spin 1.4s linear infinite;
+}
+
+.loading-spinner-track {
+  stroke-dasharray: 126;
+  stroke-dashoffset: 0;
+  transform-origin: 24px 24px;
+  animation: splash-dash 1.4s ease-in-out infinite;
+}
+
+@keyframes splash-spin {
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splash-dash {
+  0% {
+    stroke-dasharray: 1, 126;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 90, 126;
+    stroke-dashoffset: -35;
+  }
+  100% {
+    stroke-dasharray: 90, 126;
+    stroke-dashoffset: -125;
+  }
+}
+
+/* ---- 初始化阶段文字 ---- */
+
+.loading-stage-text {
+  margin: 0;
+  color: var(--color-neutral-8);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+/* ---- 功能小贴士卡片 ---- */
+
+.loading-tip-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 20px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-neutral-1), var(--color-neutral-2) 40%);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-whisper);
+  transition:
+    opacity 300ms var(--motion-smooth),
+    transform 300ms var(--motion-smooth);
+}
+
+.loading-tip-card.tip-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.loading-tip-card.tip-hidden {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.loading-tip-label {
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.loading-tip-content {
+  color: var(--color-neutral-7);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* ---- 入场动画 ---- */
+
+@keyframes splash-enter {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* ---- 响应式 ---- */
+
+@media (max-width: 430px) {
+  .loading-splash {
+    padding: 20px 16px;
+  }
+
+  .loading-splash-panel {
+    gap: 16px;
+  }
+
+  .loading-spinner {
+    width: 40px;
+    height: 40px;
+  }
+
+  .loading-stage-text {
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .loading-tip-card {
+    padding: 12px 16px;
+  }
+}

@@ -8,7 +8,7 @@
  *   - 固定右下角，小尺寸，不盖住主页面
  *   - 自动消失（默认 8 秒），可手动关闭
  *   - 同一 host + kind 短时间内只提示一次（去重窗口 30 秒）
- *   - 文案固定为 "这个页面可能无法正常运行，建议使用 Rakko Connect+ 运行"
+ *   - 文案固定为 "这个页面可能无法在代理内完成验证，建议直接打开目标站点"
  *
  * Hook 逻辑见 useCompatibilityToast.ts (React Fast Refresh 要求组件文件只导出组件)。
  */
@@ -26,9 +26,14 @@ export function CompatibilityToast({
 }) {
   if (!state.visible) return null;
 
+  const containerClass = [
+    "compat-toast",
+    state.closing ? "closing" : ""
+  ].filter(Boolean).join(" ");
+
   return (
     <aside
-      className="compat-toast"
+      className={containerClass}
       role="status"
       aria-live="polite"
       aria-label="兼容性提示"

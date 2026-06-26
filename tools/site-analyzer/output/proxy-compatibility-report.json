@@ -1,0 +1,1980 @@
+[
+  {
+    "domain": "google.com",
+    "rank": 1,
+    "timestamp": "2026-06-25T19:03:19.251Z",
+    "success": false,
+    "loadTimeMs": 258,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved",
+    "pageTextLength": 49,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "youtube.com",
+    "rank": 2,
+    "timestamp": "2026-06-25T19:03:19.263Z",
+    "success": false,
+    "loadTimeMs": 246,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "facebook.com",
+    "rank": 3,
+    "timestamp": "2026-06-25T19:03:19.263Z",
+    "success": false,
+    "loadTimeMs": 222,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "instagram.com",
+    "rank": 4,
+    "timestamp": "2026-06-25T19:03:19.264Z",
+    "success": false,
+    "loadTimeMs": 205,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "x.com",
+    "rank": 5,
+    "timestamp": "2026-06-25T19:03:19.264Z",
+    "success": true,
+    "loadTimeMs": 621,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "X. It’s what’s happening / X",
+    "pageTextLength": 3949,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "wikipedia.org",
+    "rank": 6,
+    "timestamp": "2026-06-25T19:03:19.264Z",
+    "success": false,
+    "loadTimeMs": 445,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 69,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "reddit.com",
+    "rank": 7,
+    "timestamp": "2026-06-25T19:03:19.265Z",
+    "success": false,
+    "loadTimeMs": 81,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "amazon.com",
+    "rank": 8,
+    "timestamp": "2026-06-25T19:03:19.265Z",
+    "success": false,
+    "loadTimeMs": 775,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 50,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "tiktok.com",
+    "rank": 9,
+    "timestamp": "2026-06-25T19:03:19.265Z",
+    "success": false,
+    "loadTimeMs": 109,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "netflix.com",
+    "rank": 10,
+    "timestamp": "2026-06-25T19:03:19.265Z",
+    "success": false,
+    "loadTimeMs": 719,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "linkedin.com",
+    "rank": 11,
+    "timestamp": "2026-06-25T19:03:19.347Z",
+    "success": false,
+    "loadTimeMs": 712,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "bing.com",
+    "rank": 12,
+    "timestamp": "2026-06-25T19:03:19.374Z",
+    "success": false,
+    "loadTimeMs": 177,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Object moved",
+    "pageTextLength": 35,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "github.com",
+    "rank": 13,
+    "timestamp": "2026-06-25T19:03:19.469Z",
+    "success": true,
+    "loadTimeMs": 104,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Azure WAF"
+    ],
+    "captchaDetected": [
+      "Generic CAPTCHA"
+    ],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub",
+    "pageTextLength": 126784,
+    "recommendations": [
+      "同时检测到 WAF (Azure WAF) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用"
+    ],
+    "proxyCompatible": "no"
+  },
+  {
+    "domain": "microsoft.com",
+    "rank": 14,
+    "timestamp": "2026-06-25T19:03:19.485Z",
+    "success": false,
+    "loadTimeMs": 162,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Azure WAF"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Azure WAF — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "spotify.com",
+    "rank": 15,
+    "timestamp": "2026-06-25T19:03:19.509Z",
+    "success": false,
+    "loadTimeMs": 168,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "twitch.tv",
+    "rank": 16,
+    "timestamp": "2026-06-25T19:03:19.510Z",
+    "success": false,
+    "loadTimeMs": 61,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "pinterest.com",
+    "rank": 17,
+    "timestamp": "2026-06-25T19:03:19.551Z",
+    "success": false,
+    "loadTimeMs": 51,
+    "httpStatus": 308,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Permanent Redirect",
+    "pageTextLength": 65,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "discord.com",
+    "rank": 18,
+    "timestamp": "2026-06-25T19:03:19.571Z",
+    "success": true,
+    "loadTimeMs": 82,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare",
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Discord - Group Chat That’s All Fun &amp; Games",
+    "pageTextLength": 65765,
+    "recommendations": [
+      "检测到 WAF: Cloudflare, AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "whatsapp.com",
+    "rank": 19,
+    "timestamp": "2026-06-25T19:03:19.576Z",
+    "success": false,
+    "loadTimeMs": 38,
+    "httpStatus": 302,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "chatgpt.com",
+    "rank": 20,
+    "timestamp": "2026-06-25T19:03:19.602Z",
+    "success": false,
+    "loadTimeMs": 95,
+    "httpStatus": 403,
+    "wafDetected": [
+      "Cloudflare",
+      "PerimeterX/HUMAN"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 3926,
+    "recommendations": [
+      "HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP",
+      "检测到 WAF: Cloudflare, PerimeterX/HUMAN — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "ebay.com",
+    "rank": 21,
+    "timestamp": "2026-06-25T19:03:19.615Z",
+    "success": false,
+    "loadTimeMs": 298,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "paypal.com",
+    "rank": 22,
+    "timestamp": "2026-06-25T19:03:19.647Z",
+    "success": false,
+    "loadTimeMs": 60,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "stackoverflow.com",
+    "rank": 23,
+    "timestamp": "2026-06-25T19:03:19.655Z",
+    "success": false,
+    "loadTimeMs": 57,
+    "httpStatus": 403,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Just a moment...",
+    "pageTextLength": 3832,
+    "recommendations": [
+      "HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP",
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "bbc.com",
+    "rank": 24,
+    "timestamp": "2026-06-25T19:03:19.677Z",
+    "success": false,
+    "loadTimeMs": 45,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Fastly",
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Fastly, Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "nytimes.com",
+    "rank": 25,
+    "timestamp": "2026-06-25T19:03:19.697Z",
+    "success": false,
+    "loadTimeMs": 38,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Fastly",
+      "DataDome",
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Fastly, DataDome, Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "cnn.com",
+    "rank": 26,
+    "timestamp": "2026-06-25T19:03:19.707Z",
+    "success": false,
+    "loadTimeMs": 38,
+    "httpStatus": 403,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP",
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "wsj.com",
+    "rank": 27,
+    "timestamp": "2026-06-25T19:03:19.709Z",
+    "success": false,
+    "loadTimeMs": 54,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "bloomberg.com",
+    "rank": 28,
+    "timestamp": "2026-06-25T19:03:19.712Z",
+    "success": false,
+    "loadTimeMs": 483,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 26,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "booking.com",
+    "rank": 29,
+    "timestamp": "2026-06-25T19:03:19.723Z",
+    "success": false,
+    "loadTimeMs": 1185,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "airbnb.com",
+    "rank": 30,
+    "timestamp": "2026-06-25T19:03:19.735Z",
+    "success": false,
+    "loadTimeMs": 873,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 49,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "coinbase.com",
+    "rank": 31,
+    "timestamp": "2026-06-25T19:03:19.745Z",
+    "success": false,
+    "loadTimeMs": 256,
+    "httpStatus": 302,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 24,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "stripe.com",
+    "rank": 32,
+    "timestamp": "2026-06-25T19:03:19.763Z",
+    "success": false,
+    "loadTimeMs": 542,
+    "httpStatus": 307,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "shopify.com",
+    "rank": 33,
+    "timestamp": "2026-06-25T19:03:19.887Z",
+    "success": false,
+    "loadTimeMs": 37,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 54,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "vimeo.com",
+    "rank": 34,
+    "timestamp": "2026-06-25T19:03:19.913Z",
+    "success": true,
+    "loadTimeMs": 445,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare",
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Vimeo - All-in-One Video Platform",
+    "pageTextLength": 6351,
+    "recommendations": [
+      "检测到 WAF: Cloudflare, Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "bilibili.com",
+    "rank": 35,
+    "timestamp": "2026-06-25T19:03:19.925Z",
+    "success": false,
+    "loadTimeMs": 950,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 70,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "baidu.com",
+    "rank": 36,
+    "timestamp": "2026-06-25T19:03:19.984Z",
+    "success": false,
+    "loadTimeMs": 1776,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 19,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "medium.com",
+    "rank": 37,
+    "timestamp": "2026-06-25T19:03:20.001Z",
+    "success": false,
+    "loadTimeMs": 46,
+    "httpStatus": 403,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Just a moment...",
+    "pageTextLength": 3868,
+    "recommendations": [
+      "HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP",
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "glassdoor.com",
+    "rank": 38,
+    "timestamp": "2026-06-25T19:03:20.040Z",
+    "success": false,
+    "loadTimeMs": 63,
+    "httpStatus": 403,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [
+      "Generic CAPTCHA"
+    ],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Security | Glassdoor",
+    "pageTextLength": 147149,
+    "recommendations": [
+      "HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP",
+      "同时检测到 WAF (Cloudflare) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用"
+    ],
+    "proxyCompatible": "no"
+  },
+  {
+    "domain": "webmd.com",
+    "rank": 39,
+    "timestamp": "2026-06-25T19:03:20.047Z",
+    "success": false,
+    "loadTimeMs": 886,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 69,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "mayoclinic.org",
+    "rank": 40,
+    "timestamp": "2026-06-25T19:03:20.059Z",
+    "success": false,
+    "loadTimeMs": 1105,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "zillow.com",
+    "rank": 41,
+    "timestamp": "2026-06-25T19:03:20.106Z",
+    "success": false,
+    "loadTimeMs": 567,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "monster.com",
+    "rank": 42,
+    "timestamp": "2026-06-25T19:03:20.195Z",
+    "success": false,
+    "loadTimeMs": 1191,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Document Moved",
+    "pageTextLength": 59,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "wayfair.com",
+    "rank": 43,
+    "timestamp": "2026-06-25T19:03:20.305Z",
+    "success": false,
+    "loadTimeMs": 135,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Fastly",
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Fastly, Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "temu.com",
+    "rank": 44,
+    "timestamp": "2026-06-25T19:03:20.361Z",
+    "success": false,
+    "loadTimeMs": 714,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "shein.com",
+    "rank": 45,
+    "timestamp": "2026-06-25T19:03:20.440Z",
+    "success": false,
+    "loadTimeMs": 559,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 53,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "steampowered.com",
+    "rank": 46,
+    "timestamp": "2026-06-25T19:03:20.608Z",
+    "success": false,
+    "loadTimeMs": 201,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 49,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "canva.com",
+    "rank": 47,
+    "timestamp": "2026-06-25T19:03:20.673Z",
+    "success": false,
+    "loadTimeMs": 71,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "notion.so",
+    "rank": 48,
+    "timestamp": "2026-06-25T19:03:20.744Z",
+    "success": false,
+    "loadTimeMs": 42,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 54,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "duckduckgo.com",
+    "rank": 49,
+    "timestamp": "2026-06-25T19:03:20.786Z",
+    "success": true,
+    "loadTimeMs": 83,
+    "httpStatus": 200,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "DuckDuckGo - Protection. Privacy. Peace of mind.",
+    "pageTextLength": 14142,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "cloudflare.com",
+    "rank": 50,
+    "timestamp": "2026-06-25T19:03:20.809Z",
+    "success": false,
+    "loadTimeMs": 107,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 54,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "etsy.com",
+    "rank": 51,
+    "timestamp": "2026-06-25T19:03:20.871Z",
+    "success": false,
+    "loadTimeMs": 39,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "target.com",
+    "rank": 52,
+    "timestamp": "2026-06-25T19:03:20.875Z",
+    "success": false,
+    "loadTimeMs": 45,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "walmart.com",
+    "rank": 53,
+    "timestamp": "2026-06-25T19:03:20.908Z",
+    "success": false,
+    "loadTimeMs": 58,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "homedepot.com",
+    "rank": 54,
+    "timestamp": "2026-06-25T19:03:20.910Z",
+    "success": false,
+    "loadTimeMs": 214,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 56,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "bestbuy.com",
+    "rank": 55,
+    "timestamp": "2026-06-25T19:03:20.916Z",
+    "success": false,
+    "loadTimeMs": 241,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "costco.com",
+    "rank": 56,
+    "timestamp": "2026-06-25T19:03:20.920Z",
+    "success": false,
+    "loadTimeMs": 48,
+    "httpStatus": 302,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "dropbox.com",
+    "rank": 57,
+    "timestamp": "2026-06-25T19:03:20.934Z",
+    "success": false,
+    "loadTimeMs": 317,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "figma.com",
+    "rank": 58,
+    "timestamp": "2026-06-25T19:03:20.966Z",
+    "success": false,
+    "loadTimeMs": 473,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "slack.com",
+    "rank": 59,
+    "timestamp": "2026-06-25T19:03:20.968Z",
+    "success": false,
+    "loadTimeMs": 263,
+    "httpStatus": 302,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "zoom.us",
+    "rank": 60,
+    "timestamp": "2026-06-25T19:03:20.999Z",
+    "success": false,
+    "loadTimeMs": 63,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 54,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "dailymotion.com",
+    "rank": 61,
+    "timestamp": "2026-06-25T19:03:21.062Z",
+    "success": false,
+    "loadTimeMs": 1397,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "soundcloud.com",
+    "rank": 62,
+    "timestamp": "2026-06-25T19:03:21.075Z",
+    "success": true,
+    "loadTimeMs": 870,
+    "httpStatus": 200,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [
+      "Generic CAPTCHA"
+    ],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Stream and listen to music online for free with SoundCloud",
+    "pageTextLength": 52861,
+    "recommendations": [
+      "同时检测到 WAF (AWS CloudFront) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用"
+    ],
+    "proxyCompatible": "no"
+  },
+  {
+    "domain": "theguardian.com",
+    "rank": 63,
+    "timestamp": "2026-06-25T19:03:21.124Z",
+    "success": false,
+    "loadTimeMs": 58,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "reuters.com",
+    "rank": 64,
+    "timestamp": "2026-06-25T19:03:21.157Z",
+    "success": false,
+    "loadTimeMs": 832,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "washingtonpost.com",
+    "rank": 65,
+    "timestamp": "2026-06-25T19:03:21.164Z",
+    "success": false,
+    "loadTimeMs": 55,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "npr.org",
+    "rank": 66,
+    "timestamp": "2026-06-25T19:03:21.182Z",
+    "success": false,
+    "loadTimeMs": 53,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "apnews.com",
+    "rank": 67,
+    "timestamp": "2026-06-25T19:03:21.220Z",
+    "success": true,
+    "loadTimeMs": 146,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [
+      "reCAPTCHA",
+      "Generic CAPTCHA"
+    ],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Associated Press News: Breaking News, Latest Headlines and Videos  | AP News",
+    "pageTextLength": 62611,
+    "recommendations": [
+      "同时检测到 WAF (Cloudflare) 和 CAPTCHA (reCAPTCHA, Generic CAPTCHA)，代理内几乎无法使用"
+    ],
+    "proxyCompatible": "no"
+  },
+  {
+    "domain": "economist.com",
+    "rank": 68,
+    "timestamp": "2026-06-25T19:03:21.231Z",
+    "success": false,
+    "loadTimeMs": 57,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 54,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "forbes.com",
+    "rank": 69,
+    "timestamp": "2026-06-25T19:03:21.235Z",
+    "success": false,
+    "loadTimeMs": 75,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "businessinsider.com",
+    "rank": 70,
+    "timestamp": "2026-06-25T19:03:21.251Z",
+    "success": false,
+    "loadTimeMs": 124,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Sorry!",
+    "pageTextLength": 110,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "axios.com",
+    "rank": 71,
+    "timestamp": "2026-06-25T19:03:21.288Z",
+    "success": false,
+    "loadTimeMs": 107,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "theatlantic.com",
+    "rank": 72,
+    "timestamp": "2026-06-25T19:03:21.310Z",
+    "success": false,
+    "loadTimeMs": 95,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "newyorker.com",
+    "rank": 73,
+    "timestamp": "2026-06-25T19:03:21.369Z",
+    "success": false,
+    "loadTimeMs": 324,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 49,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "vox.com",
+    "rank": 74,
+    "timestamp": "2026-06-25T19:03:21.375Z",
+    "success": false,
+    "loadTimeMs": 48,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "vice.com",
+    "rank": 75,
+    "timestamp": "2026-06-25T19:03:21.386Z",
+    "success": false,
+    "loadTimeMs": 43,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "wired.com",
+    "rank": 76,
+    "timestamp": "2026-06-25T19:03:21.395Z",
+    "success": false,
+    "loadTimeMs": 339,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 49,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "theverge.com",
+    "rank": 77,
+    "timestamp": "2026-06-25T19:03:21.405Z",
+    "success": false,
+    "loadTimeMs": 44,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "arstechnica.com",
+    "rank": 78,
+    "timestamp": "2026-06-25T19:03:21.424Z",
+    "success": true,
+    "loadTimeMs": 1671,
+    "httpStatus": 200,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Ars Technica - Serving the Technologist since 1998. News, reviews, and analysis.",
+    "pageTextLength": 31633,
+    "recommendations": [
+      "目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "techcrunch.com",
+    "rank": 79,
+    "timestamp": "2026-06-25T19:03:21.429Z",
+    "success": true,
+    "loadTimeMs": 88,
+    "httpStatus": 200,
+    "wafDetected": [],
+    "captchaDetected": [
+      "Cloudflare Turnstile"
+    ],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "TechCrunch | Startup and Technology News",
+    "pageTextLength": 111417,
+    "recommendations": [
+      "检测到 CAPTCHA: Cloudflare Turnstile — 验证码需要用户交互"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "gizmodo.com",
+    "rank": 80,
+    "timestamp": "2026-06-25T19:03:21.439Z",
+    "success": true,
+    "loadTimeMs": 1098,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Gizmodo | The Future Is Here",
+    "pageTextLength": 28598,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "mashable.com",
+    "rank": 81,
+    "timestamp": "2026-06-25T19:03:21.449Z",
+    "success": true,
+    "loadTimeMs": 87,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Mashable",
+    "pageTextLength": 83224,
+    "recommendations": [
+      "检测到 WAF: Cloudflare — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "lifehacker.com",
+    "rank": 82,
+    "timestamp": "2026-06-25T19:03:21.521Z",
+    "success": true,
+    "loadTimeMs": 137,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Cloudflare"
+    ],
+    "captchaDetected": [
+      "reCAPTCHA",
+      "Generic CAPTCHA"
+    ],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "Lifehacker | Do everything better",
+    "pageTextLength": 176714,
+    "recommendations": [
+      "同时检测到 WAF (Cloudflare) 和 CAPTCHA (reCAPTCHA, Generic CAPTCHA)，代理内几乎无法使用"
+    ],
+    "proxyCompatible": "no"
+  },
+  {
+    "domain": "cnet.com",
+    "rank": 83,
+    "timestamp": "2026-06-25T19:03:21.539Z",
+    "success": false,
+    "loadTimeMs": 489,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "zdnet.com",
+    "rank": 84,
+    "timestamp": "2026-06-25T19:03:21.662Z",
+    "success": false,
+    "loadTimeMs": 483,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "engadget.com",
+    "rank": 85,
+    "timestamp": "2026-06-25T19:03:21.693Z",
+    "success": false,
+    "loadTimeMs": 56,
+    "httpStatus": 301,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "buzzfeed.com",
+    "rank": 86,
+    "timestamp": "2026-06-25T19:03:21.734Z",
+    "success": false,
+    "loadTimeMs": 56,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "huffpost.com",
+    "rank": 87,
+    "timestamp": "2026-06-25T19:03:21.749Z",
+    "success": false,
+    "loadTimeMs": 50,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "time.com",
+    "rank": 88,
+    "timestamp": "2026-06-25T19:03:21.761Z",
+    "success": true,
+    "loadTimeMs": 328,
+    "httpStatus": 200,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 14901,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "newsweek.com",
+    "rank": 89,
+    "timestamp": "2026-06-25T19:03:21.790Z",
+    "success": false,
+    "loadTimeMs": 667,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "usatoday.com",
+    "rank": 90,
+    "timestamp": "2026-06-25T19:03:21.799Z",
+    "success": false,
+    "loadTimeMs": 256,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "latimes.com",
+    "rank": 91,
+    "timestamp": "2026-06-25T19:03:21.945Z",
+    "success": false,
+    "loadTimeMs": 663,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 43,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "sfgate.com",
+    "rank": 92,
+    "timestamp": "2026-06-25T19:03:21.989Z",
+    "success": false,
+    "loadTimeMs": 911,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 69,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "nfl.com",
+    "rank": 93,
+    "timestamp": "2026-06-25T19:03:22.029Z",
+    "success": false,
+    "loadTimeMs": 63,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Varnish"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Varnish — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "nba.com",
+    "rank": 94,
+    "timestamp": "2026-06-25T19:03:22.055Z",
+    "success": false,
+    "loadTimeMs": 53,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "espn.com",
+    "rank": 95,
+    "timestamp": "2026-06-25T19:03:22.091Z",
+    "success": false,
+    "loadTimeMs": 52,
+    "httpStatus": 202,
+    "wafDetected": [
+      "AWS CloudFront"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 1209,
+    "recommendations": [
+      "检测到 WAF: AWS CloudFront — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "mlb.com",
+    "rank": 96,
+    "timestamp": "2026-06-25T19:03:22.092Z",
+    "success": false,
+    "loadTimeMs": 75,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "fifa.com",
+    "rank": 97,
+    "timestamp": "2026-06-25T19:03:22.108Z",
+    "success": false,
+    "loadTimeMs": 91,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "imdb.com",
+    "rank": 98,
+    "timestamp": "2026-06-25T19:03:22.143Z",
+    "success": false,
+    "loadTimeMs": 718,
+    "httpStatus": 302,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "302 Found",
+    "pageTextLength": 45,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  },
+  {
+    "domain": "rottentomatoes.com",
+    "rank": 99,
+    "timestamp": "2026-06-25T19:03:22.145Z",
+    "success": false,
+    "loadTimeMs": 74,
+    "httpStatus": 301,
+    "wafDetected": [
+      "Akamai"
+    ],
+    "captchaDetected": [],
+    "blockedByFramePolicy": true,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "",
+    "pageTextLength": 0,
+    "recommendations": [
+      "检测到 WAF: Akamai — 部分功能可能受限"
+    ],
+    "proxyCompatible": "partial"
+  },
+  {
+    "domain": "goodreads.com",
+    "rank": 100,
+    "timestamp": "2026-06-25T19:03:22.167Z",
+    "success": false,
+    "loadTimeMs": 739,
+    "httpStatus": 301,
+    "wafDetected": [],
+    "captchaDetected": [],
+    "blockedByFramePolicy": false,
+    "jsErrors": [],
+    "consoleWarnings": [],
+    "pageTitle": "301 Moved Permanently",
+    "pageTextLength": 50,
+    "recommendations": [],
+    "proxyCompatible": "unknown"
+  }
+]

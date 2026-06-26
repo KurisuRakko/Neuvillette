@@ -123,8 +123,10 @@ export function assertBareRemoteAllowed(remote: URL, config: AppConfig): void {
 
 // DNS 缓存：减少对同一主机名的重复 DNS 查询延迟。
 // TTL 设为 60 秒，在安全性和性能之间取得平衡。
+// 最大容量限制防止在大量不同主机名访问时无限增长。
 const dnsCache = new Map<string, { records: dns.LookupAddress[]; expiresAt: number }>();
 const DNS_CACHE_TTL_MS = 60_000;
+const DNS_CACHE_MAX_SIZE = 1000;
 
 function getCachedDns(hostname: string): dns.LookupAddress[] | null {
   const entry = dnsCache.get(hostname);
@@ -137,7 +139,24 @@ function getCachedDns(hostname: string): dns.LookupAddress[] | null {
 }
 
 function setCachedDns(hostname: string, records: dns.LookupAddress[]): void {
+  // 超过容量上限时，移除最早插入的条目（Map 维护插入顺序）
+  if (dnsCache.size >= DNS_CACHE_MAX_SIZE) {
+    const oldest = dnsCache.keys().next().value;
+    if (oldest) dnsCache.delete(oldest);
+  }
   dnsCache.set(hostname, { records, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
+}
+
+/** 定期清理过期的 DNS 缓存条目，防止在达到容量上限前积累过期数据 */
+export function startDnsCacheCleanup(intervalMs = 60_000): NodeJS.Timeout {
+  return setInterval(() => {
+    const now = Date.now();
+    for (const [hostname, entry] of dnsCache) {
+      if (now > entry.expiresAt) {
+        dnsCache.delete(hostname);
+      }
+    }
+  }, intervalMs).unref();
 }
 
 export async function resolveAndValidateHostname(
@@ -157,10 +176,43 @@ export async function resolveAndValidateHostname(
     return;
   }
 
-  const records = await dns.promises.lookup(hostname, { all: true });
-  setCachedDns(hostname, records);
-  for (const record of records) {
-    assertPublicIpAddress(record.address);
+  // 首先尝试系统 DNS 解析（getaddrinfo，速度快且尊重系统配置）
+  try {
+    const records = await dns.promises.lookup(hostname, { all: true });
+    setCachedDns(hostname, records);
+    for (const record of records) {
+      assertPublicIpAddress(record.address);
+    }
+    return;
+  } catch (primaryError) {
+    // 系统解析器对某些 TLD（如 .ne.jp、某些 ccTLD）可能失败；
+    // 回退到直接 DNS 协议解析（dns.resolve，绕过系统 hosts/nsswitch）
+    try {
+      const addresses = await dns.promises.resolve(hostname, "A");
+      if (!addresses || addresses.length === 0) {
+        throw primaryError;
+      }
+      const records: dns.LookupAddress[] = addresses.map((addr) => ({
+        address: addr,
+        family: 4,
+      }));
+      // 也尝试 AAAA 记录（IPv6）
+      try {
+        const aaaaRecords = await dns.promises.resolve(hostname, "AAAA");
+        for (const addr of aaaaRecords) {
+          records.push({ address: addr, family: 6 });
+        }
+      } catch (_) {
+        // IPv6 不是必需的
+      }
+      setCachedDns(hostname, records);
+      for (const record of records) {
+        assertPublicIpAddress(record.address);
+      }
+      return;
+    } catch (_fallbackError) {
+      throw primaryError;
+    }
   }
 }
 

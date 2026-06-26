@@ -11,6 +11,10 @@
  * 该函数由 scriptInjector.ts 在注入规则前设置。
  */
 import type { InjectionRule } from "./scriptInjector";
+import { createYouTubePatches } from "./youtubePatches";
+import { getAllAntiBotPatches } from "./antiBotPatches";
+
+export { createYouTubePatches } from "./youtubePatches";
 
 // ============ DuckDuckGo 补丁 ============
 
@@ -244,6 +248,13 @@ function ao3PatchScript(): string {
 
   function stringifyLogArgument(value) {
     if (typeof value === 'string') return value;
+    if (Array.isArray(value)) {
+      var parts = [];
+      for (var i = 0; i < value.length; i++) {
+        parts.push(stringifyLogArgument(value[i]));
+      }
+      return parts.join(' ');
+    }
     if (value && typeof value.stack === 'string') return value.stack;
     if (value && typeof value.message === 'string') return value.message;
     try {
@@ -487,6 +498,148 @@ function ao3PatchScript(): string {
 
   ensureAo3JQueryAlias();
 
+  // ─── 阅读优化：暗色模式 + 排版 + 广告/横幅隐藏 ─────────────────
+  function injectAo3ReadingStyles() {
+    if (typeof document.getElementById !== 'function' ||
+        typeof document.createElement !== 'function' ||
+        typeof document.head === 'undefined') return;
+
+    var styleId = 'neuvillette-ao3-reading-styles';
+    if (document.getElementById(styleId)) return;
+
+    var style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = [
+      // 隐藏捐赠横幅和系统通知
+      '.announcement { display: none !important; }',
+      '.system .notice, .system .news { display: none !important; }',
+      '.donate-banner, .donation-banner, .fundraiser, [id*="donate"], [class*="donation"] { display: none !important; }',
+
+      // 阅读区域排版优化
+      '.userstuff {',
+      '  font-size: 1.05rem;',
+      '  line-height: 1.85;',
+      '  word-break: break-word;',
+      '  overflow-wrap: break-word;',
+      '}',
+
+      '.userstuff p { margin: 1em 0; }',
+      '.userstuff h1, .userstuff h2, .userstuff h3, .userstuff h4, .userstuff h5, .userstuff h6 {',
+      '  margin-top: 1.5em;',
+      '  margin-bottom: 0.5em;',
+      '  line-height: 1.3;',
+      '}',
+
+      // 改进章节导航下拉框
+      '#selected_id, select[name="selected_id"], .chapter_select, #chapter_select {',
+      '  max-width: 100%;',
+      '  font-size: 0.95rem;',
+      '  padding: 6px 8px;',
+      '}',
+
+      // Entire Work 视图下章节间距优化
+      '.work .chapter {',
+      '  margin-bottom: 2.5em;',
+      '}',
+
+      // 作品头部信息优化
+      '.work .header, .chapter .header {',
+      '  margin-bottom: 1.25em;',
+      '}',
+
+      // 评论区文本域大小优化
+      '#comment_content_for_work, #comment_content_for_chapter, textarea[name*="comment"] {',
+      '  font-size: 1rem;',
+      '  line-height: 1.6;',
+      '}',
+
+      // 暗色模式：根据父文档主题自动适配
+      '@media (prefers-color-scheme: dark) {',
+      '  body, #outer, #main {',
+      '    background: #1a1a1a !important;',
+      '    color: #d4c8b6 !important;',
+      '  }',
+
+      '  .userstuff {',
+      '    color: #d4c8b6;',
+      '  }',
+
+      '  .userstuff a, .userstuff a:link {',
+      '    color: #a8c4e0;',
+      '  }',
+
+      '  .userstuff a:visited {',
+      '    color: #c0a8d0;',
+      '  }',
+
+      '  .work .header, .chapter .header,',
+      '  .work .summary, .work .notes,',
+      '  .chapter .summary, .chapter .notes {',
+      '    background: #242424;',
+      '    border-color: #3a3a3a;',
+      '  }',
+
+      '  .work, .chapter, .module, .wrapper {',
+      '    background: transparent;',
+      '    border-color: #3a3a3a;',
+      '  }',
+
+      '  h1, h2, h3, h4, h5, h6,',
+      '  .title, .heading, .landmark.heading {',
+      '    color: #e8dcc8;',
+      '  }',
+
+      '  input, select, textarea, button {',
+      '    background: #2a2a2a;',
+      '    color: #d4c8b6;',
+      '    border-color: #4a4a4a;',
+      '  }',
+
+      '  .flash, .notice, .comment_notice, .caution, .error {',
+      '    background: #2a2218;',
+      '    border-color: #5a4a2a;',
+      '  }',
+
+      '  .actions a, .actions button {',
+      '    color: #a8c4e0;',
+      '  }',
+
+      '  blockquote, .userstuff blockquote {',
+      '    background: #222;',
+      '    border-left-color: #555;',
+      '    color: #c0b8a8;',
+      '  }',
+
+      '  hr { border-color: #3a3a3a; }',
+      '}',
+    ].join('\\n');
+
+    document.head.appendChild(style);
+  }
+
+  // 确保 Entire Work 模式和分页链接在代理环境下正常工作
+  function patchAo3Navigation() {
+    // 修复 view_full_work 和 view_adult 参数在代理 URL 中丢失的问题
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a');
+      if (!link || !link.href) return;
+      try {
+        var href = new URL(link.href, baseUrl);
+        if (href.origin !== baseUrl) return;
+
+        // Entire Work 切换链接
+        if (href.searchParams.has('view_full_work') ||
+            href.searchParams.has('view_adult')) {
+          event.preventDefault();
+          window.location.href = href.href;
+        }
+      } catch (_) {}
+    }, true);
+  }
+
+  injectAo3ReadingStyles();
+  patchAo3Navigation();
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', verifyAo3Runtime, { once: true });
   } else {
@@ -503,222 +656,6 @@ export function createAo3Patches(): InjectionRule[] {
 		{
 			hostPattern: AO3_HOST_PATTERN,
 			script: ao3PatchScript(),
-			position: "head",
-			timing: "immediate",
-		},
-	];
-}
-
-// ============ YouTube 补丁 ============
-
-const YOUTUBE_HOST_PATTERN =
-	/(^|\.)(youtube\.com|youtu\.be|googlevideo\.com|ytimg\.com|ggpht\.com)$/;
-
-function youTubePatchScript(): string {
-	return `
-(function () {
-  if (window.__neuvilletteYouTubePatchesInstalled) return;
-  window.__neuvilletteYouTubePatchesInstalled = true;
-
-  var reportedErrors = {};
-
-  function reportIssue(kind, message) {
-    // 避免重复上报同一个错误类型
-    var key = kind + ':' + message;
-    if (reportedErrors[key]) return;
-    reportedErrors[key] = true;
-    if (typeof window.__neuvilletteReportIssue === 'function') {
-      window.__neuvilletteReportIssue({ kind: kind, message: message });
-    }
-  }
-
-  function stringifyLogArgument(value) {
-    if (typeof value === 'string') return value;
-    if (value && typeof value.stack === 'string') return value.stack;
-    if (value && typeof value.message === 'string') return value.message;
-    try {
-      return String(value);
-    } catch (_) {
-      return '';
-    }
-  }
-
-  function isKnownYouTubeLogoJsonNoise(args) {
-    var text = '';
-    for (var i = 0; i < args.length; i++) {
-      text += ' ' + stringifyLogArgument(args[i]);
-    }
-
-    return /YOUTUBE_LOGO/.test(text) &&
-      /not valid JSON|Unexpected token/i.test(text) &&
-      /_deserializeValue|attributeChangedCallback|ytmainappweb|kevlar/i.test(text);
-  }
-
-  function installYouTubeCaughtErrorNoiseFilter() {
-    if (window.console && !window.console.__neuvilletteYouTubeNoiseFilter) {
-      var originalWarn = window.console.warn;
-      var originalError = window.console.error;
-
-      if (typeof originalWarn === 'function') {
-        window.console.warn = function () {
-          if (isKnownYouTubeLogoJsonNoise(arguments)) return;
-          return originalWarn.apply(this, arguments);
-        };
-      }
-
-      if (typeof originalError === 'function') {
-        window.console.error = function () {
-          if (isKnownYouTubeLogoJsonNoise(arguments)) return;
-          return originalError.apply(this, arguments);
-        };
-      }
-
-      try {
-        Object.defineProperty(window.console, '__neuvilletteYouTubeNoiseFilter', {
-          value: true
-        });
-      } catch (_) {}
-    }
-
-    if (typeof window.$scramerr !== 'function' || window.$scramerr.__neuvilletteYouTubeNoiseFilter) return;
-
-    var originalScramError = window.$scramerr;
-    function filteredScramError() {
-      if (isKnownYouTubeLogoJsonNoise(arguments)) return;
-      return originalScramError.apply(this, arguments);
-    }
-
-    try {
-      Object.defineProperty(filteredScramError, '__neuvilletteYouTubeNoiseFilter', {
-        value: true
-      });
-      window.$scramerr = filteredScramError;
-    } catch (_) {}
-  }
-
-  function installPerformanceMarkGuard() {
-    if (!window.performance || typeof window.performance.mark !== 'function') return;
-    if (window.performance.mark.__neuvilletteYouTubeSafeMark) return;
-
-    var originalMark = window.performance.mark.bind(window.performance);
-    function safePerformanceMark(name, options) {
-      if (
-        options &&
-        typeof options === 'object' &&
-        typeof options.startTime === 'number' &&
-        options.startTime < 0
-      ) {
-        // YouTube 播放器会把站点时间基准带入 performance.mark；
-        // Scramjet 代理上下文中该基准偶尔会变成负数。只修正这个负时间，
-        // 不改写其他 Performance API 行为。
-        var safeOptions = {};
-        for (var key in options) {
-          safeOptions[key] = options[key];
-        }
-        safeOptions.startTime = 0;
-        return originalMark(name, safeOptions);
-      }
-
-      return originalMark.apply(window.performance, arguments);
-    }
-
-    try {
-      Object.defineProperty(safePerformanceMark, '__neuvilletteYouTubeSafeMark', {
-        value: true
-      });
-      window.performance.mark = safePerformanceMark;
-    } catch (_) {}
-  }
-
-  // 监听 video 元素错误（媒体段请求失败/DRM/格式不支持）
-  function watchVideoErrors() {
-    document.addEventListener('error', function (event) {
-      var target = event.target;
-      if (!target || target.tagName !== 'VIDEO') return;
-      var error = target.error;
-      if (!error) return;
-      // MEDIA_ERR_SRC_NOT_SUPPORTED (4) → 格式/DRM 不支持
-      // MEDIA_ERR_DECODE (3) → 解码失败
-      if (error.code === 4) {
-        reportIssue('media_limit',
-          'YouTube 视频可能受 DRM 保护或使用不支持的编解码格式'
-        );
-      } else if (error.code === 3) {
-        reportIssue('media_limit',
-          'YouTube 视频解码失败，可能因媒体段请求不完整'
-        );
-      }
-    }, true);
-
-    // 检测 <video> 的网络状态异常
-    document.addEventListener('loadedmetadata', function (event) {
-      var video = event.target;
-      if (video.tagName !== 'VIDEO') return;
-      // 如果 networkState 停留在 NETWORK_NO_SOURCE (3)，说明所有源都加载失败
-      setTimeout(function () {
-        if (video.networkState === 3 && video.readyState === 0) {
-          reportIssue('media_limit',
-            'YouTube 视频源加载失败，可能受 DRM 保护或媒体段无法获取'
-          );
-        }
-      }, 5000);
-    }, true);
-  }
-
-  // 检测 streamingData 缺失（YouTube 反爬虫）
-  function checkStreamingData() {
-    if (typeof window.ytInitialPlayerResponse !== 'object') return;
-    var response = window.ytInitialPlayerResponse;
-    if (!response) return;
-    // playabilityStatus 包含错误原因
-    var status = response.playabilityStatus;
-    if (status && status.status === 'ERROR') {
-      var reason = status.reason || '未知错误';
-      reportIssue('media_limit', 'YouTube 播放受限：' + reason);
-      return;
-    }
-    // streamingData 缺失但状态不是 ERROR → 可能是反爬虫静默拦截
-    if (!response.streamingData && status && status.status === 'OK') {
-      reportIssue('media_limit',
-        'YouTube 视频缺少流媒体数据，可能被站点风控检测'
-      );
-    }
-  }
-
-  // 修正导航链接：YouTube 内部的链接可能被 Scramjet 改写为代理源路径
-  function fixNavigationLinks() {
-    document.addEventListener('click', function (event) {
-      var link = event.target.closest('a');
-      if (!link || !link.href) return;
-      // 跳过 javascript: 等伪协议
-      if (!/^https?:\\/\\//i.test(link.href)) return;
-      // 让 Scramjet 处理同站链接，不做额外干预
-    }, true);
-  }
-
-  installPerformanceMarkGuard();
-  installYouTubeCaughtErrorNoiseFilter();
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      watchVideoErrors();
-      checkStreamingData();
-      fixNavigationLinks();
-    });
-  } else {
-    watchVideoErrors();
-    checkStreamingData();
-    fixNavigationLinks();
-  }
-})();
-`.trim();
-}
-
-export function createYouTubePatches(): InjectionRule[] {
-	return [
-		{
-			hostPattern: YOUTUBE_HOST_PATTERN,
-			script: youTubePatchScript(),
 			position: "head",
 			timing: "immediate",
 		},
@@ -814,14 +751,298 @@ export function createXPatches(): InjectionRule[] {
 	];
 }
 
+// ============ Google 服务补丁（Gmail, Drive, Maps 等） ============
+
+const GOOGLE_SERVICES_HOST_PATTERN =
+  /(^|\.)(mail\.google\.com|drive\.google\.com|docs\.google\.com|sheets\.google\.com|slides\.google\.com|maps\.google\.com|photos\.google\.com|calendar\.google\.com|meet\.google\.com|translate\.google\.com|news\.google\.com|scholar\.google\.com|books\.google\.com|earth\.google\.com|gemini\.google\.com)$/;
+
+function googleServicesPatchScript(): string {
+  return `
+(function(){
+  if (window.__neuvilletteGoogleServicesPatchInstalled) return;
+  window.__neuvilletteGoogleServicesPatchInstalled = true;
+
+  // 检测 Google 登录墙（重定向到 accounts.google.com）
+  function detectGoogleLoginWall(){
+    if (location.hostname.indexOf('accounts.google.com') !== -1){
+      if (typeof window.__neuvilletteReportIssue === 'function'){
+        window.__neuvilletteReportIssue({
+          kind: "login_required",
+          message: "Google 服务需要登录才能使用，请在弹出窗口中完成登录后刷新页面",
+          url: location.href,
+          source: "dom"
+        });
+      }
+    }
+  }
+
+  // 检测 reCAPTCHA 挑战页面
+  function detectRecaptchaChallenge(){
+    if (document.querySelector('#recaptcha') ||
+        document.querySelector('.g-recaptcha') ||
+        document.querySelector('form[action*="Recaptcha"]') ||
+        (document.body && document.body.innerText &&
+         /sorry.*automated|unusual traffic|verify.*human/i.test(document.body.innerText))){
+      if (typeof window.__neuvilletteReportIssue === 'function'){
+        window.__neuvilletteReportIssue({
+          kind: "captcha",
+          message: "Google 检测到异常流量，需要人机验证，代理内无法完成验证",
+          url: location.href,
+          source: "dom"
+        });
+      }
+    }
+  }
+
+  setTimeout(detectGoogleLoginWall, 1500);
+  setTimeout(detectRecaptchaChallenge, 2000);
+  setTimeout(detectRecaptchaChallenge, 5000);
+})();`;
+}
+
+export function createGoogleServicesPatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: GOOGLE_SERVICES_HOST_PATTERN,
+      script: googleServicesPatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ============ Microsoft 365 补丁 ============
+
+const MICROSOFT365_HOST_PATTERN =
+  /(^|\.)(outlook\.live\.com|outlook\.office\.com|outlook\.office365\.com|office\.com|onedrive\.live\.com|onedrive\.com|teams\.microsoft\.com|teams\.live\.com|sharepoint\.com)$/;
+
+function microsoft365PatchScript(): string {
+  return `
+(function(){
+  if (window.__neuvilletteMicrosoft365PatchInstalled) return;
+  window.__neuvilletteMicrosoft365PatchInstalled = true;
+
+  function detectLoginWall(){
+    // Microsoft 365 登录重定向
+    if (location.hostname.indexOf('login.microsoftonline.com') !== -1 ||
+        location.hostname.indexOf('login.live.com') !== -1){
+      if (typeof window.__neuvilletteReportIssue === 'function'){
+        window.__neuvilletteReportIssue({
+          kind: "login_required",
+          message: "Microsoft 365 需要登录才能使用，请在弹出窗口中完成登录后刷新页面",
+          url: location.href,
+          source: "dom"
+        });
+      }
+    }
+
+    // 检测未登录状态的页面元素
+    var signInEl = document.querySelector('[data-testid="signin"]') ||
+      document.querySelector('a[href*="login"]');
+    if (signInEl && document.body && document.body.innerText &&
+        /sign in/i.test(document.body.innerText.substring(0, 200))){
+      if (typeof window.__neuvilletteReportIssue === 'function'){
+        window.__neuvilletteReportIssue({
+          kind: "login_required",
+          message: "Microsoft 365 需要登录才能使用，请在弹出窗口中登录",
+          url: location.href,
+          source: "dom"
+        });
+      }
+    }
+  }
+
+  setTimeout(detectLoginWall, 2000);
+  setTimeout(detectLoginWall, 10000);
+})();`;
+}
+
+export function createMicrosoft365Patches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: MICROSOFT365_HOST_PATTERN,
+      script: microsoft365PatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ============ LinkedIn 补丁 ============
+
+const LINKEDIN_HOST_PATTERN = /(^|\.)(linkedin\.com|lnkd\.in)$/;
+
+function linkedinPatchScript(): string {
+  return `
+(function(){
+  if (window.__neuvilletteLinkedInPatchInstalled) return;
+  window.__neuvilletteLinkedInPatchInstalled = true;
+
+  function detectLoginWall(){
+    var loginSelectors = [
+      '[data-tracking-control-name="guest_homepage-login"]',
+      '[data-tracking-control-name="guest_homepage-join"]',
+      '.sign-in-form',
+      '.join-form',
+      '#username',
+    ];
+
+    for (var i = 0; i < loginSelectors.length; i++){
+      var el = document.querySelector(loginSelectors[i]);
+      if (el){
+        if (typeof window.__neuvilletteReportIssue === 'function'){
+          window.__neuvilletteReportIssue({
+            kind: "login_required",
+            message: "LinkedIn 需要登录才能浏览完整内容，代理内可尝试登录后刷新",
+            url: location.href,
+            source: "dom"
+          });
+        }
+        return;
+      }
+    }
+
+    // 检查是否被重定向到登录页
+    if (location.pathname.indexOf('/login') === 0 ||
+        location.pathname.indexOf('/signup') === 0){
+      if (typeof window.__neuvilletteReportIssue === 'function'){
+        window.__neuvilletteReportIssue({
+          kind: "login_required",
+          message: "LinkedIn 需要登录才能浏览，请在弹出窗口中登录后刷新",
+          url: location.href,
+          source: "dom"
+        });
+      }
+    }
+  }
+
+  setTimeout(detectLoginWall, 1500);
+  setTimeout(detectLoginWall, 10000);
+})();`;
+}
+
+export function createLinkedInPatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: LINKEDIN_HOST_PATTERN,
+      script: linkedinPatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ============ 通用 CAPTCHA + API 守卫补丁 ============
+
+/**
+ * 对所有已知受限站点注入通用 CAPTCHA 检测和浏览器 API 守卫。
+ * 这是一个低开销、无副作用的通用补丁，适合广泛部署。
+ */
+const CAPTCHA_GUARD_HOST_PATTERN =
+  /(^|\.)(google\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|facebook\.com|instagram\.com|reddit\.com|linkedin\.com|amazon\.com|netflix\.com|spotify\.com|tiktok\.com|discord\.com|github\.com|cloudflare\.com|microsoft\.com|outlook\.com|office\.com|live\.com|whatsapp\.com|telegram\.org|pinterest\.com|twitch\.tv|vimeo\.com|dailymotion\.com|ebay\.com|etsy\.com|walmart\.com|target\.com|bbc\.com|cnn\.com|nytimes\.com|bloomberg\.com|paypal\.com|coinbase\.com|steampowered\.com|bilibili\.com|baidu\.com|naver\.com|yahoo\.com|apple\.com|icloud\.com|taobao\.com|tmall\.com|jd\.com|weibo\.com|zhihu\.com|csdn\.net|aliyun\.com|huawei\.com|rakuten\.co\.jp|yahoo\.co\.jp|amazon\.co\.jp|flipkart\.com|shopee\.com|lazada\.com|mercadolibre\.com|yandex\.ru|mail\.ru|vk\.com|ozon\.ru|wordpress\.com|wix\.com|squarespace\.com|shopify\.com|webflow\.com|weebly\.com|blogspot\.com|substack\.com|ghost\.io|medium\.com|notion\.so|figma\.com|canva\.com|slack\.com|zoom\.us|dropbox\.com|mega\.nz|stripe\.com|airbnb\.com|booking\.com|expedia\.com|tripadvisor\.com|glassdoor\.com|indeed\.com|zillow\.com|webmd\.com|mayoclinic\.org|nih\.gov|cdc\.gov|nasa\.gov|khanacademy\.org|coursera\.org|udemy\.com|change\.org|gofundme\.com|patreon\.com|deviantart\.com|behance\.net|dribbble\.com|wikihow\.com|genius\.com|last\.fm|bandcamp\.com|deezer\.com|godaddy\.com|namecheap\.com|w3schools\.com|geeksforgeeks\.org|tutorialspoint\.com|freecodecamp\.org|codecademy\.com|udacity\.com|pluralsight\.com|datacamp\.com|leetcode\.com|hackerrank\.com|topcoder\.com|stackoverflow\.com|serverfault\.com|superuser\.com|askubuntu\.com|mathoverflow\.net|stackexchange\.com|gitlab\.com|bitbucket\.org|sourceforge\.net|docker\.com|kubernetes\.io|terraform\.io|heroku\.com|netlify\.com|vercel\.com|firebase\.com|readthedocs\.io|codepen\.io|replit\.com|codesandbox\.io|glitch\.com|npmjs\.com|pypi\.org|crates\.io|nuget\.org|rubygems\.org|archlinux\.org|ubuntu\.com|debian\.org|fedoraproject\.org|kernel\.org|apache\.org|mozilla\.org|gnu\.org|gnome\.org|kde\.org|freedesktop\.org|chatgpt\.com|openai\.com|claude\.ai|anthropic\.com|gemini\.google\.com|perplexity\.ai|deepseek\.com|poe\.com|character\.ai|huggingface\.co|disneyplus\.com|hulu\.com|max\.com|hbomax\.com|primevideo\.com|crunchyroll\.com|pluto\.tv|paramountplus\.com|peacocktv\.com|tubitv\.com|roku\.com|aliexpress\.com|alibaba\.com|aliexpress\.ru|temu\.com|shein\.com|wildberries\.ru|bestbuy\.com|homedepot\.com|costco\.com|lowes\.com|ikea\.com|nike\.com|adidas\.com|hm\.com|zara\.com|asos\.com|wayfair\.com|etsy\.com|rakuten\.com|mercari\.com|coupang\.com|gmarket\.co\.kr|11st\.co\.kr|flipkart\.com|shopee\.com|lazada\.com|jd\.com|taobao\.com|tmall\.com|aliexpress\.com|pinduoduo\.com|meituan\.com|alibaba\.com|binance\.com|kraken\.com|robinhood\.com|fidelity\.com|vanguard\.com|schwab\.com|chase\.com|bankofamerica\.com|wellsfargo\.com|citibank\.com|capitalone\.com|americanexpress\.com|discover\.com|barclays\.co\.uk|hsbc\.com|lloydsbank\.com|natwest\.com|rbcroyalbank\.com|td\.com|scotiabank\.com|commbank\.com\.au|westpac\.com\.au|anz\.com\.au|nab\.com\.au|icicibank\.com|hdfcbank\.com|sbi\.co\.in|dbs\.com\.sg|ocbc\.com|uob\.com\.sg|paytm\.com|phonepe\.com|stripe\.com|squareup\.com|transferwise\.com|remitly\.com|zellepay\.com|venmo\.com|cash\.app|chime\.com|sofi\.com|betterment\.com|wealthfront\.com|acorns\.com|marcus\.com|ally\.com|synchrony\.com|truist\.com|pnc\.com|usbank\.com|key\.com|regions\.com|fifththird\.com|huntington\.com|m\.t\.com|evernote\.com|todoist\.com|clickup\.com|monday\.com|asana\.com|basecamp\.com|airtable\.com|miro\.com|lucid\.app|linear\.app|obsidian\.md|grammarly\.com|zapier\.com|ifttt\.com|make\.com|twilio\.com|sendgrid\.com|mailchimp\.com|hubspot\.com|constantcontact\.com|salesforce\.com|oracle\.com|ibm\.com|sap\.com|adobe\.com|intuit\.com|workday\.com|servicenow\.com|atlassian\.com|trello\.com|confluence\.com|jira\.com|gitlab\.com|bitbucket\.org|circleci\.com|travis-ci\.com|jenkins\.io|ansible\.com|puppet\.com|chef\.io|newrelic\.com|datadoghq\.com|splunk\.com|elastic\.co|grafana\.com|prometheus\.io|sumologic\.com|dynatrace\.com|appdynamics\.com|logdna\.com|papertrail\.com|rollbar\.com|sentry\.io|bugsnag\.com|honeybadger\.io|airbrake\.io|raygun\.com|pingdom\.com|statuspage\.io|pagerduty\.com|opsgenie\.com|victorops\.com|xmatters\.com|servicenow\.com|freshservice\.com|zendesk\.com|intercom\.com|drift\.com|crisp\.chat|tawk\.to|livechat\.com|olark\.com|helpscout\.net|freshdesk\.com|kayako\.com|groovehq\.com|front\.com|missiveapp\.com|helpshift\.com|uservoice\.com|canny\.io|productboard\.com|aha\.io|roadmunk\.com|prodpad\.com|craft\.io|notion\.so|coda\.io|quip\.com|slite\.com|paper\.dropbox\.com|bear\.app|ulysses\.app|ia\.net|roamresearch\.com|logseq\.com|reflect\.app|super\.so|tettra\.com|slab\.com|gitbook\.com|readme\.com|archbee\.io|document360\.io|helpjuice\.com|knowledgeowl\.com|sherlock\.stackexchange\.com|bloomberg\.com|reuters\.com|apnews\.com|npr\.org|washingtonpost\.com|nytimes\.com|wsj\.com|economist\.com|newyorker\.com|theatlantic\.com|vox\.com|vice\.com|buzzfeed\.com|huffpost\.com|buzzfeednews\.com|thedailybeast\.com|salon\.com|slate\.com|motherjones\.com|propublica\.org|theintercept\.com|thedailybeast\.com|politico\.com|axios\.com|thehill\.com|rollcall\.com|cq\.com|nationaljournal\.com|fivethirtyeight\.com|realclearpolitics\.com|breitbart\.com|dailycaller\.com|foxnews\.com|msnbc\.com|abcnews\.com|cbsnews\.com|nbcnews\.com|abc\.net\.au|smh\.com\.au|news\.com\.au|theguardian\.com|independent\.co\.uk|telegraph\.co\.uk|thetimes\.co\.uk|dailymail\.co\.uk|mirror\.co\.uk|thesun\.co\.uk|express\.co\.uk|standard\.co\.uk|metro\.co\.uk|lemonde\.fr|lefigaro\.fr|france24\.com|franceinfo\.fr|liberation\.fr|leparisien\.fr|lesechos\.fr|spiegel\.de|bild\.de|zeit\.de|faz\.net|sueddeutsche\.de|welt\.de|focus\.de|stern\.de|handelsblatt\.com|corriere\.it|repubblica\.it|lastampa\.it|ilsole24ore\.com|ansa\.it|elpais\.com|elmundo\.es|abc\.es|lavanguardia\.com|elconfidencial\.com|20minutos\.es|publico\.es|globo\.com|uol\.com\.br|folha\.uol\.com\.br|estadao\.com\.br|clarin\.com|lanacion\.com\.ar|eluniversal\.com\.mx|xinhuanet\.com|people\.com\.cn|chinadaily\.com\.cn|scmp\.com|straitstimes\.com|thestar\.com\.my|khaleejtimes\.com|gulfnews\.com|arabnews\.com|aljazeera\.com|aljazeera\.net|alarabiya\.net|middleeasteye\.net|trtworld\.com|aninews\.in|thehindu\.com|hindustantimes\.com|timesofindia\.com|indianexpress\.com|ndtv\.com|scroll\.in|theprint\.in|thewire\.in|newslaundry\.com|firstpost\.com|moneycontrol\.com|livemint\.com|businesstoday\.in|businesstoday\.in|fortune\.com|forbes\.com|businessinsider\.com|techcrunch\.com|theverge\.com|wired\.com|arstechnica\.com|engadget\.com|gizmodo\.com|mashable\.com|lifehacker\.com|cnet\.com|zdnet\.com|techradar\.com|tomshardware\.com|anandtech\.com|digitaltrends\.com|gsmarena\.com|phonearena\.com|xda-developers\.com|9to5mac\.com|9to5google\.com|macrumors\.com|appleinsider\.com|androidcentral\.com|windowscentral\.com|neowin\.net|bleepingcomputer\.com|krebsonsecurity\.com|schneier\.com|threatpost\.com|darkreading\.com|securityweek\.com|cyberscoop\.com|therecord\.media|hackerone\.com|bugcrowd\.com|intigriti\.com|yeswehack\.com|immunefi\.com|code4rena\.com|sherlock\.xyz|certik\.com|trailofbits\.com|openzeppelin\.com|quantstamp\.com|consensys\.net|halborn\.com|peckshield\.com|slowmist\.com)$/;
+
+function captchaGuardScript(): string {
+  return `
+(function(){
+  if (window.__neuvilletteCaptchaGuardInstalled) return;
+  window.__neuvilletteCaptchaGuardInstalled = true;
+
+  // 浏览器 API 安全存根化
+  if (!navigator.mediaDevices){
+    try {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        value: {
+          getUserMedia: function(){ return Promise.reject(new Error('Not supported')); },
+          enumerateDevices: function(){ return Promise.resolve([]); },
+          getDisplayMedia: function(){ return Promise.reject(new Error('Not supported')); }
+        },
+        configurable: true, writable: true
+      });
+    } catch(e){}
+  }
+
+  if (!navigator.permissions){
+    try {
+      Object.defineProperty(navigator, 'permissions', {
+        value: {
+          query: function(){ return Promise.resolve({ state: 'denied', onchange: null }); }
+        },
+        configurable: true, writable: true
+      });
+    } catch(e){}
+  }
+
+  // CAPTCHA 容器检测
+  var __captchaSelectors = [
+    '#g-recaptcha', '.g-recaptcha', '[data-sitekey]',
+    '#h-captcha', '.h-captcha',
+    '#cf-turnstile', '.cf-turnstile',
+    '#px-captcha',
+    '#funcaptcha', '.funcaptcha',
+    'iframe[src*="recaptcha"]', 'iframe[src*="hcaptcha"]',
+    'iframe[src*="challenges.cloudflare.com"]',
+    'script[src*="recaptcha/api.js"]',
+    'script[src*="hcaptcha.com/1/api.js"]',
+    'script[src*="challenges.cloudflare.com/turnstile"]'
+  ];
+
+  var __captchaReported = false;
+  function __checkCaptcha(){
+    if (__captchaReported) return;
+    for (var i = 0; i < __captchaSelectors.length; i++){
+      if (document.querySelector(__captchaSelectors[i])){
+        __captchaReported = true;
+        if (typeof window.__neuvilletteReportIssue === 'function'){
+          window.__neuvilletteReportIssue({
+            kind: "captcha",
+            message: "目标站点包含人机验证(CAPTCHA)，代理内可能无法完成验证，建议直接打开目标站点",
+            url: location.href,
+            source: "dom"
+          });
+        }
+        return;
+      }
+    }
+  }
+
+  [2000, 5000, 15000].forEach(function(ms){
+    setTimeout(__checkCaptcha, ms);
+  });
+
+  var __captchaObserver = new MutationObserver(function(){
+    __checkCaptcha();
+  });
+  setTimeout(function(){
+    __captchaObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }, 1000);
+})();`;
+}
+
+export function createCaptchaGuardPatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: CAPTCHA_GUARD_HOST_PATTERN,
+      script: captchaGuardScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
 // ============ 聚合导出 ============
 
 /** 获取所有站点补丁规则（供 scramjet.ts 传入 ScriptInjectorPlugin） */
 export function getAllSitePatches(): InjectionRule[] {
-	return [
-		...createDuckDuckGoPatches(),
-		...createAo3Patches(),
-		...createYouTubePatches(),
-		...createXPatches(),
-	];
+  return [
+    ...createDuckDuckGoPatches(),
+    ...createAo3Patches(),
+    ...createYouTubePatches(),
+    ...createXPatches(),
+    ...createGoogleServicesPatches(),
+    ...createMicrosoft365Patches(),
+    ...createLinkedInPatches(),
+    ...createCaptchaGuardPatches(),
+    // 反机器人系统深度补丁
+    ...getAllAntiBotPatches(),
+  ];
 }

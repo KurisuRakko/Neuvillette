@@ -16,6 +16,7 @@
 import type { RawHeaders } from "@mercuryworkshop/proxy-transports";
 import { isMediaResourceUrl } from "./mediaResource";
 import { matchSiteProfile } from "./siteProfiles";
+import type { SiteHeaderProfile } from "./siteProfileTypes";
 import type { AcceptLanguageMode } from "./uiPreferences";
 
 type BareHeaderRecord = Record<string, string | string[]>;
@@ -44,6 +45,8 @@ export type BrowserCompatibilityHeaderOptions = {
   secFetchHeaders?: boolean;
   acceptLanguage?: AcceptLanguageMode;
   mediaRangeHeaders?: boolean;
+  /** 站点级请求头配置文件 */
+  headerProfile?: SiteHeaderProfile | null;
 };
 
 const fallbackUserAgent =
@@ -92,7 +95,9 @@ const proxyBlockedResponseHeaders = new Set([
   // -- 全源策略（多站点共享代理源，会互相污染）--
   "clear-site-data",
   "cross-origin-embedder-policy",
+  "cross-origin-embedder-policy-report-only",
   "cross-origin-opener-policy",
+  "cross-origin-opener-policy-report-only",
   "cross-origin-resource-policy",
   "strict-transport-security",
   "origin-agent-cluster",
@@ -102,6 +107,24 @@ const proxyBlockedResponseHeaders = new Set([
   "expect-ct",
   "public-key-pins",
   "public-key-pins-report-only",
+
+  // -- 跨源资源策略（可能干扰代理页面的子资源加载）--
+  "referrer-policy",
+  "permissions-policy",
+  "feature-policy",
+  "x-content-type-options",
+  "timing-allow-origin",
+  "x-download-options",
+  "x-permitted-cross-domain-policies",
+  "x-dns-prefetch-control",
+
+  // -- CORS 响应头（目标源设置的 CORS 策略对代理源无意义）--
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-allow-methods",
+  "access-control-allow-headers",
+  "access-control-expose-headers",
+  "access-control-max-age",
 ]);
 
 const refererSubresourceDestinations = new Set([
@@ -322,16 +345,20 @@ function isGenericAcceptHeader(accept: string): boolean {
 function inferRequestDestinationFromUrl(remote: URL | undefined): string {
   const path = remote?.pathname.toLowerCase() || "";
   if (/\.(?:css)$/.test(path)) return "style";
+  if (/(^|\/)(?:sw|service-worker)\.js$/.test(path)) return "serviceworker";
+  if (/(^|\/|\.)(?:worker|worklet)\.(?:js|mjs)$/.test(path)) return "worker";
   if (/\.(?:js|mjs|cjs)$/.test(path)) return "script";
   if (/\.(?:avif|bmp|gif|ico|jpeg|jpg|png|svg|tif|tiff|webp)$/.test(path)) return "image";
   if (/\.(?:eot|otf|ttf|woff|woff2)$/.test(path)) return "font";
   if (/\.(?:aac|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/.test(path)) return "audio";
   if (/\.(?:vtt)$/.test(path)) return "track";
   if (/\.(?:webmanifest)$/.test(path)) return "manifest";
+  if (/\.(?:wasm)$/.test(path)) return "empty";
+  if (/\.(?:json|map)$/.test(path)) return "empty";
   if (remote && isMediaResourceUrl(remote, matchSiteProfile(remote.hostname))) {
     return "video";
   }
-  if (/\.(?:m3u8|m4v|mov|mp4|ogv|webm|mpd|m4s|ts)$/.test(path)) return "video";
+  if (/\.(?:3g2|3gp|f4v|flv|m3u8|m4v|mkv|mov|mp4|ogv|webm|mpd|m4s|ts)$/.test(path)) return "video";
   return "";
 }
 
@@ -348,6 +375,13 @@ function inferRequestDestination(headers: RawHeaders, remote?: URL): string {
   if (accept.includes("video/")) return "video";
   if (accept.includes("text/vtt")) return "track";
   if (accept.includes("application/manifest+json")) return "manifest";
+  if (
+    accept.includes("application/json") ||
+    accept.includes("application/problem+json") ||
+    accept.includes("application/wasm") ||
+    accept.includes("text/event-stream") ||
+    accept.includes("application/x-ndjson")
+  ) return "empty";
   if (!accept || isGenericAcceptHeader(accept)) return inferRequestDestinationFromUrl(remote);
   return "";
 }
@@ -359,6 +393,9 @@ function defaultAcceptForDestination(destination: string): string {
     case "style": return "text/css,*/*;q=0.1";
     case "image": return "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
     case "font": return "application/font-woff2,application/font-woff,*/*;q=0.1";
+    case "serviceworker":
+    case "worker":
+      return "*/*";
     case "audio": case "video": return "*/*";
     case "track": return "text/vtt,*/*;q=0.1";
     case "manifest": return "application/manifest+json,*/*;q=0.1";
@@ -368,6 +405,7 @@ function defaultAcceptForDestination(destination: string): string {
 
 function defaultFetchModeForDestination(destination: string): string {
   switch (destination) {
+    case "serviceworker": case "worker": return "same-origin";
     case "empty": case "font": case "manifest": return "cors";
     default: return "no-cors";
   }
@@ -461,7 +499,10 @@ export function withBrowserCompatibilityHeaders(
       nextHeaders.push(["Sec-CH-UA", secChUa]);
     }
     if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-mobile")) {
-      nextHeaders.push(["Sec-CH-UA-Mobile", source.userAgentData?.mobile ? "?1" : "?0"]);
+      // userAgentData 不可用时（非 Chrome 浏览器），从 UA 字符串嗅探移动端标识
+      const isMobile = source.userAgentData?.mobile
+        ?? /Mobi|Android|iPhone|iPad|iPod/i.test(source.userAgent || "");
+      nextHeaders.push(["Sec-CH-UA-Mobile", isMobile ? "?1" : "?0"]);
     }
     if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-platform")) {
       nextHeaders.push(["Sec-CH-UA-Platform", `"${escapeClientHintValue(
@@ -518,6 +559,70 @@ export function withBrowserCompatibilityHeaders(
     if (!hasHeader(nextHeaders, "sec-fetch-mode")) nextHeaders.push(["Sec-Fetch-Mode", "navigate"]);
     if (!hasHeader(nextHeaders, "sec-fetch-site")) nextHeaders.push(["Sec-Fetch-Site", "cross-site"]);
     if (!hasHeader(nextHeaders, "sec-fetch-user")) nextHeaders.push(["Sec-Fetch-User", "?1"]);
+  }
+
+  // ── 站点级请求头微调 ──
+  const profile = options.headerProfile || null;
+  if (profile) {
+    // DataDome/PerimeterX 有时会检测 Client Hints 头来判断是否是真实 Chrome
+    if (profile.disableClientHints) {
+      for (let i = nextHeaders.length - 1; i >= 0; i--) {
+        if (/^sec-ch-ua/i.test(nextHeaders[i][0])) {
+          nextHeaders.splice(i, 1);
+        }
+      }
+    }
+
+    // 站点特定的 Accept-Language
+    if (profile.acceptLanguage) {
+      const newAL = acceptLanguageForMode(profile.acceptLanguage, source);
+      if (newAL) {
+        // 替换现有的 Accept-Language
+        let found = false;
+        for (const h of nextHeaders) {
+          if (h[0].toLowerCase() === "accept-language") {
+            h[1] = newAL;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          nextHeaders.push(["Accept-Language", newAL]);
+        }
+      }
+    }
+
+    // 站点特定的 Accept
+    if (profile.acceptOverride) {
+      for (const h of nextHeaders) {
+        if (h[0].toLowerCase() === "accept") {
+          h[1] = profile.acceptOverride;
+          break;
+        }
+      }
+    }
+
+    // 禁用 Sec-Fetch 头
+    if (profile.disableSecFetch) {
+      for (let i = nextHeaders.length - 1; i >= 0; i--) {
+        if (/^sec-fetch-/i.test(nextHeaders[i][0])) {
+          nextHeaders.splice(i, 1);
+        }
+      }
+    }
+
+    // 强制 Origin
+    if (profile.forceOrigin) {
+      const origin = targetOrigin(options.remote);
+      if (origin && !hasHeader(nextHeaders, "origin")) {
+        nextHeaders.push(["Origin", origin]);
+      }
+    }
+
+    // 特定 Referer
+    if (profile.refererOverride) {
+      replaceRawHeader(nextHeaders, "referer", profile.refererOverride);
+    }
   }
 
   return nextHeaders;

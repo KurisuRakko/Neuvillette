@@ -20,7 +20,7 @@ import {
   refreshSessionTokens,
   revokePriestessSession
 } from "./priestess.js";
-import { preflightProxyTarget } from "./proxyPreflight.js";
+import { closePreflightAgents, preflightProxyTarget } from "./proxyPreflight.js";
 import { diagnoseProxyTarget } from "./diagnose.js";
 import {
   assertBareRemoteAllowed,
@@ -29,6 +29,7 @@ import {
   isProxySecurityBlockedError,
   resolveAndValidateHostname,
   SECURITY_LEVEL_UNSUPPORTED_CODE,
+  startDnsCacheCleanup,
   validateProxyInput
 } from "./security/urlGuard.js";
 import {
@@ -42,10 +43,11 @@ import {
   readUserFromRawRequest,
   signTransportToken,
   setAuthStateCookie,
+  startSessionCleanup,
   verifyTransportToken,
   updateSession
 } from "./session.js";
-import { SCRAMJET_SERVICE_WORKER } from "./scramjetWorker.js";
+import { buildScramjetServiceWorker } from "./scramjetWorker.js";
 import {
   bareTransportStaticPath,
   scramjetControllerStaticPath,
@@ -150,13 +152,19 @@ function writeUnauthorizedUpgrade(socket: Duplex): void {
   socket.destroy();
 }
 
-function readBareSessionToken(rawUrl: string | undefined): string | null {
-  const match = rawUrl?.match(/^\/bare-session\/([^/]+)(?=\/|$)/);
+function readBareSessionToken(rawUrl: string | undefined, prefix: string): string | null {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = rawUrl?.match(new RegExp(`^${escaped}([^/]+)(?=\\/|$)`));
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-function rewriteBareSessionUrl(rawUrl: string | undefined): string {
-  return (rawUrl || "/").replace(/^\/bare-session\/[^/]+(?=\/|$)/, "/bare");
+function rewriteBareSessionUrl(rawUrl: string | undefined, sessionPrefix: string, barePrefix: string): string {
+  const escaped = sessionPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // 替换时去掉 barePrefix 的尾部斜杠，因为后续路径段自带斜杠
+  return (rawUrl || "/").replace(
+    new RegExp(`^${escaped}[^/]+(?=\\/|$)`),
+    barePrefix.replace(/\/$/, "")
+  );
 }
 
 async function devUser(): Promise<SessionUser> {
@@ -181,9 +189,12 @@ function publicAuthConfig(config: AppConfig) {
   };
 }
 
-async function sendSpaIndex(reply: FastifyReply, config: AppConfig) {
+async function buildSpaIndexSender(config: AppConfig) {
+  // 在启动时一次读入内存，避免每个请求都从磁盘重新读取
   const html = await readFile(join(config.webDistDir, "index.html"), "utf8");
-  reply.type("text/html; charset=utf-8").send(html);
+  return (reply: FastifyReply) => {
+    reply.type("text/html; charset=utf-8").send(html);
+  };
 }
 
 function authRedirectHtml(loginUrl: string, state: string): string {
@@ -192,15 +203,47 @@ function authRedirectHtml(loginUrl: string, state: string): string {
 
 export function createBareHttpAgent(): HttpAgent {
   return new HttpAgent({
-    keepAlive: true
+    keepAlive: true,
+    // 每条 host 最大并发连接数；默认 Infinity 在高延迟下导致过多慢速连接。
+    // 控制在合理范围让连接池复用更充分，减少 TCP 握手开销。
+    maxSockets: Number.parseInt(process.env.PROXY_MAX_SOCKETS || "36", 10) || 36,
+    // 空闲连接保活时长（ms）；线路差时适度延长让连接在请求间隔中保持。
+    keepAliveMsecs: Number.parseInt(process.env.PROXY_KEEPALIVE_MS || "60000", 10) || 60000,
+    // 新建连接超时（ms）；弱网下 TCP 握手可能超 10s，15s 覆盖大多数高延迟场景。
+    timeout: Number.parseInt(process.env.PROXY_CONNECT_TIMEOUT_MS || "15000", 10) || 15000,
+    // FIFO 调度让连接分布更均匀，避免少数连接堆积请求。
+    scheduling: "fifo" as const,
   });
 }
 
 export function createBareHttpsAgent(): HttpsAgent {
   return new HttpsAgent({
     keepAlive: true,
+    maxSockets: Number.parseInt(process.env.PROXY_MAX_SOCKETS || "36", 10) || 36,
+    keepAliveMsecs: Number.parseInt(process.env.PROXY_KEEPALIVE_MS || "60000", 10) || 60000,
+    timeout: Number.parseInt(process.env.PROXY_CONNECT_TIMEOUT_MS || "15000", 10) || 15000,
+    scheduling: "fifo" as const,
     // Bare 的文档请求只需要 HTTP/1.1；固定 ALPN 可避开部分站点/代理链路协商失败。
-    ALPNProtocols: ["http/1.1"]
+    ALPNProtocols: ["http/1.1"],
+    // 使用 Chrome 128 的 TLS 密码套件顺序，降低 Node.js 默认 TLS 指纹的可识别性
+    ciphers: process.env.PROXY_TLS_CIPHERS || [
+      "TLS_AES_128_GCM_SHA256",
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "ECDHE-ECDSA-AES128-GCM-SHA256",
+      "ECDHE-RSA-AES128-GCM-SHA256",
+      "ECDHE-ECDSA-AES256-GCM-SHA384",
+      "ECDHE-RSA-AES256-GCM-SHA384",
+      "ECDHE-ECDSA-CHACHA20-POLY1305",
+      "ECDHE-RSA-CHACHA20-POLY1305",
+      "ECDHE-RSA-AES128-SHA",
+      "ECDHE-RSA-AES256-SHA",
+      "AES128-GCM-SHA256",
+      "AES256-GCM-SHA384",
+      "AES128-SHA",
+      "AES256-SHA",
+    ].join(":"),
+    honorCipherOrder: true,
   });
 }
 
@@ -209,7 +252,9 @@ const bareSerializedPolicyHeaders = new Set([
   "content-security-policy",
   "content-security-policy-report-only",
   "cross-origin-embedder-policy",
+  "cross-origin-embedder-policy-report-only",
   "cross-origin-opener-policy",
+  "cross-origin-opener-policy-report-only",
   "cross-origin-resource-policy",
   "expect-ct",
   "nel",
@@ -222,6 +267,22 @@ const bareSerializedPolicyHeaders = new Set([
   "x-content-security-policy",
   "x-frame-options",
   "x-webkit-csp",
+  // 补充：跨源资源策略和浏览器特性头
+  "referrer-policy",
+  "permissions-policy",
+  "feature-policy",
+  "x-content-type-options",
+  "timing-allow-origin",
+  "x-download-options",
+  "x-permitted-cross-domain-policies",
+  "x-dns-prefetch-control",
+  // CORS 响应头（目标源的 CORS 策略对代理源无意义）
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-allow-methods",
+  "access-control-allow-headers",
+  "access-control-expose-headers",
+  "access-control-max-age",
 ]);
 
 export function compactBareResponseHeaders(
@@ -250,9 +311,23 @@ export async function buildApp(
               req: requestLogSerializer
             }
           }
-        : false
+        : false,
+    // 不暴露服务端身份，减少指纹特征
+    server: false
   });
   const requireUser = buildRequireUser(config);
+
+  // 定期清理过期会话，防止内存无限增长
+  startSessionCleanup(config);
+
+  // 定期清理过期 DNS 缓存条目
+  startDnsCacheCleanup();
+
+  // 在启动时缓存 SPA index.html，避免每个请求都从磁盘读取
+  const sendSpaIndex = await buildSpaIndexSender(config);
+
+  // 路径前缀解构：后续 Bare server、路由、钩子都需要用到
+  const { bareSessionPrefix, barePrefix, swPath, scramPrefix, controllerPrefix, bareTransportPrefix } = config.paths;
 
   await app.register(cookie);
 
@@ -261,7 +336,7 @@ export async function buildApp(
   ) as unknown as BareServerOptions["lookup"];
   const bareHttpAgent = createBareHttpAgent();
   const bareHttpsAgent = createBareHttpsAgent();
-  const bareServer = createBareServer("/bare/", {
+  const bareServer = createBareServer(barePrefix, {
     // 浏览器导航会正常取消大量子资源请求；Bare 内部直接打印会把这些取消误报成故障。
     logErrors: false,
     blockLocal: false,
@@ -277,9 +352,9 @@ export async function buildApp(
   app.addHook("onRequest", async (request, reply) => {
     const rawUrl = request.raw.url || "/";
 
-    if (rawUrl.startsWith("/bare-session/")) {
+    if (rawUrl.startsWith(bareSessionPrefix)) {
       const session = await verifyTransportToken(
-        readBareSessionToken(rawUrl),
+        readBareSessionToken(rawUrl, bareSessionPrefix),
         config
       );
 
@@ -289,20 +364,20 @@ export async function buildApp(
       }
 
       // Bare V3 使用原始请求流转发 POST/流式 body，必须在 Fastify body parser 前接管。
-      request.raw.url = rewriteBareSessionUrl(rawUrl);
+      request.raw.url = rewriteBareSessionUrl(rawUrl, bareSessionPrefix, barePrefix);
       reply.hijack();
       await bareServer.routeRequest(request.raw, reply.raw);
       return;
     }
 
-    if (rawUrl.startsWith("/bare/")) {
+    if (rawUrl.startsWith(barePrefix)) {
       const user = await readUserFromRawRequest(request.raw, config);
       if (!user) {
         reply.status(401).send({ error: "authentication_required" });
         return;
       }
 
-      // 直接 /bare/* 仍走会话 cookie 鉴权，只提前接管以保留原始请求体。
+      // 直接 barePrefix 仍走会话 cookie 鉴权，只提前接管以保留原始请求体。
       reply.hijack();
       await bareServer.routeRequest(request.raw, reply.raw);
     }
@@ -310,18 +385,22 @@ export async function buildApp(
 
   // 为代理源添加 COEP/COOP 头，使目标页面能使用 SharedArrayBuffer 等现代 API。
   // credentialless 模式无需目标子资源显式设置 CORP，兼容性最好。
-  app.addHook("onSend", async (_request, reply) => {
-    const contentType = reply.getHeader("content-type");
-    if (typeof contentType === "string" && contentType.includes("text/html")) {
-      reply.header("Cross-Origin-Embedder-Policy", "credentialless");
-      reply.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
-    }
-  });
+  // 可通过 PROXY_NO_ISOLATION_HEADERS=true 禁用，减少固定响应头指纹。
+  if (config.injectIsolationHeaders) {
+    app.addHook("onSend", async (_request, reply) => {
+      const contentType = reply.getHeader("content-type");
+      if (typeof contentType === "string" && contentType.includes("text/html")) {
+        reply.header("Cross-Origin-Embedder-Policy", "credentialless");
+        reply.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      }
+    });
+  }
 
   app.addHook("onClose", async () => {
     bareServer.close();
     bareHttpAgent.destroy();
     bareHttpsAgent.destroy();
+    closePreflightAgents();
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -369,6 +448,15 @@ export async function buildApp(
       proxyReady: Boolean(session),
       devAuthAvailable: config.devAuthEnabled,
       auth: publicAuthConfig(config),
+      // 路径配置暴露给前端，支持自定义前缀
+      paths: {
+        bareSessionPrefix: config.paths.bareSessionPrefix,
+        barePrefix: config.paths.barePrefix,
+        swPath: config.paths.swPath,
+        scramPrefix: config.paths.scramPrefix,
+        controllerPrefix: config.paths.controllerPrefix,
+        bareTransportPrefix: config.paths.bareTransportPrefix,
+      },
       ...(transportToken
         ? {
             transportToken,
@@ -379,9 +467,7 @@ export async function buildApp(
   });
 
   app.get("/api/proxy/validate", { preHandler: requireUser }, async (request) => {
-    const rawUrl = new URLSearchParams(
-      request.url.slice(request.url.indexOf("?") + 1)
-    ).get("url");
+    const { url: rawUrl } = request.query as { url?: string };
 
     if (!rawUrl) {
       return { ok: false, error: "URL is required" };
@@ -410,9 +496,7 @@ export async function buildApp(
   });
 
   app.get("/api/proxy/preflight", { preHandler: requireUser }, async (request) => {
-    const rawUrl = new URLSearchParams(
-      request.url.slice(request.url.indexOf("?") + 1)
-    ).get("url");
+    const { url: rawUrl } = request.query as { url?: string };
 
     if (!rawUrl) {
       return { ok: false, error: "URL is required" };
@@ -425,9 +509,7 @@ export async function buildApp(
     "/api/proxy/diagnose",
     { preHandler: requireUser },
     async (request) => {
-      const rawUrl = new URLSearchParams(
-        request.url.slice(request.url.indexOf("?") + 1)
-      ).get("url");
+      const { url: rawUrl } = request.query as { url?: string };
 
       if (!rawUrl) {
         return { ok: false, error: "URL is required" };
@@ -467,7 +549,7 @@ export async function buildApp(
   });
 
   app.get("/auth/callback", async (_request, reply) => {
-    await sendSpaIndex(reply, config);
+    sendSpaIndex(reply);
   });
 
   app.post("/auth/callback", async (request, reply) => {
@@ -520,28 +602,31 @@ export async function buildApp(
     return { ok: true, purgeProxyStorage: true };
   });
 
-  app.get("/sw.js", { preHandler: requireUser }, async (_request, reply) => {
+  // 在启动时构建 SW 脚本，注入当前路径配置
+  const swScript = buildScramjetServiceWorker(config.paths);
+
+  app.get(swPath, { preHandler: requireUser }, async (_request, reply) => {
     reply
       .type("application/javascript; charset=utf-8")
       .header("Cache-Control", "no-store")
-      .send(SCRAMJET_SERVICE_WORKER);
+      .send(swScript);
   });
 
   await registerProtectedStatic(
     app,
-    "/scram/",
+    scramPrefix,
     scramjetStaticPath(),
     requireUser
   );
   await registerProtectedStatic(
     app,
-    "/controller/",
+    controllerPrefix,
     scramjetControllerStaticPath(),
     requireUser
   );
   await registerProtectedStatic(
     app,
-    "/bare-transport/",
+    bareTransportPrefix,
     bareTransportStaticPath(),
     requireUser
   );
@@ -549,7 +634,7 @@ export async function buildApp(
   app.server.on(
     "upgrade",
     async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      const bareSessionToken = readBareSessionToken(request.url);
+      const bareSessionToken = readBareSessionToken(request.url, bareSessionPrefix);
 
       if (bareSessionToken) {
         const session = await verifyTransportToken(bareSessionToken, config);
@@ -558,7 +643,7 @@ export async function buildApp(
           return;
         }
 
-        request.url = rewriteBareSessionUrl(request.url);
+        request.url = rewriteBareSessionUrl(request.url, bareSessionPrefix, barePrefix);
         try {
           await bareServer.routeUpgrade(request, socket, head);
         } catch {
@@ -627,7 +712,27 @@ export async function buildApp(
     }
   });
 
-  app.setNotFoundHandler(async (_request, reply) => {
+  app.setNotFoundHandler(async (request, reply) => {
+    // /proxy/* 是 Scramjet 代理协议的虚拟路径，由 Service Worker 拦截。
+    // 如果请求绕过了 SW（注册/激活前的竞态等），直接返回空资源并携带正确的
+    // MIME 类型，避免 JSON 404 被浏览器按 MIME 类型拒绝执行（如 Cloudflare
+    // challenge 脚本注入后触发 strict MIME checking）。
+    const rawUrl = request.raw.url || "/";
+    if (rawUrl.startsWith("/proxy/")) {
+      const ext = rawUrl.split("?")[0].split(".").pop()?.toLowerCase();
+      const body = "/* Neuvillette */\n";
+      if (ext === "js" || ext === "mjs") {
+        reply.type("application/javascript; charset=utf-8");
+      } else if (ext === "css") {
+        reply.type("text/css; charset=utf-8");
+      } else {
+        reply.type("text/plain; charset=utf-8");
+      }
+      reply.header("Cache-Control", "no-store");
+      reply.send(ext === "js" || ext === "mjs" || ext === "css" ? body : "");
+      return;
+    }
+
     reply.status(404).send({ error: "not_found" });
   });
 

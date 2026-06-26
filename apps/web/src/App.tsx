@@ -7,15 +7,18 @@ import {
 import {
   ArrowLeft,
   AlertCircle,
-  Lock,
+  ExternalLink,
+  LayoutGrid,
   LogIn,
-  Move,
   PanelTopClose,
-  PanelTopOpen,
   RotateCw,
   Search,
-  Settings,
 } from "lucide-react";
+import { TabProvider } from "./TabContext";
+import { useTabManager } from "./hooks/useTabManager";
+import { useTabFrameFactory } from "./hooks/useTabFrameFactory";
+import { TabBar } from "./TabBar";
+import { TabOverview } from "./TabOverview";
 import {
   diagnoseTargetUrl,
   fetchSession,
@@ -27,10 +30,16 @@ import {
   startPriestessLogin
 } from "./authCallback";
 import { AuthCallbackPage } from "./AuthCallbackPage";
-import { AppSettingsPanel } from "./AppSettingsPanel";
+import { AnimatedSettingsLayer } from "./AnimatedSettingsLayer";
 import { PRODUCT_NAME } from "./branding";
+import { AddressField } from "./AddressField";
+import { LoadingSplash } from "./LoadingSplash";
 import { useProxyInit, type ProxyStatus } from "./hooks/useProxyInit";
 import { useFloatingDrag } from "./hooks/useFloatingDrag";
+import {
+  useViewportTransition,
+  type ViewportSurface,
+} from "./hooks/useViewportTransition";
 import { purgeProxyStorage } from "./storage";
 import type { SessionResponse } from "./types";
 import {
@@ -49,7 +58,6 @@ import {
 import {
   canonicalizeFrameReportedProxyUrl,
   canonicalizeProxyTargetUrl,
-  createShellUrlForTarget,
   DEFAULT_PROXY_PLACEHOLDER,
   DEFAULT_PROXY_URL,
   consumePendingProxyTarget,
@@ -57,9 +65,14 @@ import {
   isRakkoSearchHomeUrl,
   normalizeAddressInput,
   readInitialTargetFromSearch,
+  replaceShellUrlTarget,
   shouldRunNavigationPreflight,
   shouldSyncAddressFromFrame
 } from "./proxyUi";
+import { domainLabel } from "./domainLabel";
+import { FloatingDomainControl } from "./FloatingDomainControl";
+import { MoreMenu, writeHistoryEntry } from "./MoreMenu";
+import { createOnUrlChange } from "./onUrlChange";
 import {
   failureNoticeFromCompatibilityIssue,
   failureNoticeFromDiagnose,
@@ -83,11 +96,13 @@ import {
   type ThemeMode,
 } from "./uiPreferences";
 import { requestBrowserFullscreen } from "./fullscreen";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 const TOOLBAR_COLLAPSE_ANIMATION_MS = 220;
 const TOP_PROGRESS_TICK_MS = 260;
 const TOP_PROGRESS_HIDE_MS = 260;
-
+const VIEWPORT_TRANSITION_MS = 360;
+const HOME_DISPLAY_URL = "https://neuvillette.static.rakko.cn";
 function applyThemeMode(mode: ThemeMode): void {
   const themeAttribute = themeAttributeForMode(mode);
   if (themeAttribute) {
@@ -103,18 +118,6 @@ async function exitBrowserFullscreen(): Promise<void> {
 
   // 用户点击回主页时退出浏览器全屏；失败也继续回到搜索主页。
   await document.exitFullscreen().catch(() => undefined);
-}
-
-function replaceShellUrlTarget(targetUrl: string): void {
-  if (window.location.pathname !== "/") return;
-  if (getGoogleChallengeInfo(targetUrl).isChallenge) return;
-
-  const nextShellUrl = createShellUrlForTarget(targetUrl, window.location.search);
-  const currentShellUrl = `${window.location.pathname}${window.location.search}`;
-  if (nextShellUrl === currentShellUrl) return;
-
-  // 只同步地址栏里的启动参数，不触发页面跳转；刷新/热更新时就不会回到旧目标。
-  window.history.replaceState(null, "", nextShellUrl);
 }
 
 export default function App() {
@@ -141,7 +144,12 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState("");
   const [toolbarClosing, setToolbarClosing] = useState(false);
+  const [pageLoading, setPageLoading] = useState(false);
   const [instantStarterHome, setInstantStarterHome] = useState(false);
+  const [floatingControlClosing, setFloatingControlClosing] = useState(false);
+  const [starterClosing, setStarterClosing] = useState(false);
+  const [surfaceClosing, setSurfaceClosing] = useState<"" | "login" | "challenge" | "failure">("");
+  const [topProgressClosing, setTopProgressClosing] = useState(false);
   const [toolbarCollapsed, setToolbarCollapsed] = useState(() =>
     readToolbarCollapsedPreference()
   );
@@ -155,30 +163,36 @@ export default function App() {
   const frameHostRef = useRef<HTMLDivElement | null>(null);
   const floatingControlRef = useRef<HTMLButtonElement | null>(null);
   const toolbarCollapseTimerRef = useRef<number | null>(null);
+  const floatingCloseTimerRef = useRef<number | null>(null);
+  const starterCloseTimerRef = useRef<number | null>(null);
+  const surfaceCloseTimerRef = useRef<number | null>(null);
   const topProgressTimerRef = useRef<number | null>(null);
   const topProgressHideTimerRef = useRef<number | null>(null);
   const currentUrlRef = useRef(currentUrl);
   currentUrlRef.current = currentUrl;
+  const lastFailureNoticeRef = useRef<ProxyFailureNotice | null>(null);
   const addressEditingRef = useRef(false);
   const starterHomeActiveRef = useRef(isRakkoSearchHomeUrl(initialTarget));
+  const initialTabIdRef = useRef<string | null>(null);
+  const isInitialLoadCompleteRef = useRef(false);
   const runNavigationPreflightRef = useRef(
     advancedCompatibility.navigationPreflight ||
       shouldRunNavigationPreflight(window.location.search)
   );
   const navigateToTargetRef = useRef<
-    (rawTarget: string) => Promise<void> | void
+    (
+      rawTarget: string,
+      options?: { skipNavigationPreflight?: boolean }
+    ) => Promise<void> | void
   >(() => undefined);
   const { state: toastState, trigger: toastTrigger } = useCompatibilityToast();
   const toastTriggerRef = useRef<ToastTrigger>(toastTrigger);
   toastTriggerRef.current = toastTrigger;
 
   function clearRecoveredFailureNotice() {
-    setFailureNotice((notice) => {
-      if (!notice || notice.kind === "security_level_unsupported") {
-        return notice;
-      }
-      return null;
-    });
+    setFailureNotice((notice) =>
+      notice && notice.kind !== "security_level_unsupported" ? null : notice
+    );
   }
 
   function handleProxyFailureNotice(
@@ -241,14 +255,20 @@ export default function App() {
       topProgressTimerRef.current = null;
     }
 
+    setPageLoading(false);
     setTopProgressValue((current) => (current === 0 ? 0 : 100));
     if (topProgressHideTimerRef.current !== null) {
       window.clearTimeout(topProgressHideTimerRef.current);
     }
+    // 进度条填满后先淡出整个容器，再移除 DOM
     topProgressHideTimerRef.current = window.setTimeout(() => {
-      setTopProgressVisible(false);
-      setTopProgressValue(0);
-      topProgressHideTimerRef.current = null;
+      setTopProgressClosing(true);
+      topProgressHideTimerRef.current = window.setTimeout(() => {
+        setTopProgressVisible(false);
+        setTopProgressValue(0);
+        setTopProgressClosing(false);
+        topProgressHideTimerRef.current = null;
+      }, 180);
     }, TOP_PROGRESS_HIDE_MS);
   }
 
@@ -258,50 +278,35 @@ export default function App() {
   const floatingDrag = useFloatingDrag();
 
   // 代理初始化（动态 import scramjet，并行启动）
-  const frameRef = useProxyInit({
+  const { frameRef, createTabFrameRef } = useProxyInit({
     session,
     frameHostRef,
     initialTarget,
     advancedCompatibility,
-    onUrlChange: (nextUrl) => {
-      finishTopProgress();
-      const canonicalUrl = canonicalizeFrameReportedProxyUrl(
-        nextUrl,
-        currentUrlRef.current || address
-      );
-      if (starterHomeActiveRef.current && !isRakkoSearchHomeUrl(canonicalUrl)) {
-        // 起始页接管视图时，旧 iframe 可能还在汇报上一个页面的 URL，不能把顶栏重新顶出来。
-        return;
-      }
-      if (canonicalUrl !== nextUrl) {
-        frameRef.current?.go(canonicalUrl);
-        setCurrentUrl(canonicalUrl);
-        setAddress(canonicalUrl);
-        replaceShellUrlTarget(canonicalUrl);
-        return;
-      }
-
-      const challenge = getGoogleChallengeInfo(canonicalUrl);
-      clearRecoveredFailureNotice();
-      setCurrentUrl(canonicalUrl);
-      if (!challenge.isChallenge) {
-        replaceShellUrlTarget(canonicalUrl);
-      }
-      setMessage(
-        challenge.isChallenge
-          ? `Google 正在要求真人验证，建议回到 ${PRODUCT_NAME}`
-          : ""
-      );
-      if (challenge.isChallenge) {
-        triggerRakkoConnectToastForUrl(
-          toastTriggerRef.current,
-          canonicalUrl
-        );
-      }
-      if (shouldSyncAddressFromFrame(addressEditingRef.current, canonicalUrl)) {
-        setAddress(canonicalUrl);
-      }
-    },
+    onUrlChange: createOnUrlChange({
+      finishTopProgress,
+      currentUrlRef,
+      address,
+      starterHomeActiveRef,
+      setCurrentUrl,
+      setAddress,
+      setMessage,
+      clearRecoveredFailureNotice,
+      toastTriggerRef,
+      addressEditingRef,
+      // 初始帧的 onUrlChange 需要支持多标签：只有活跃标签的 URL 变化才同步到全局地址栏。
+      // 使用 ref 避免在 initialTabId 确定前产生闭包过期问题。
+      isTabActive: () => {
+        const tm = tabManagerRef.current;
+        const tabId = initialTabIdRef.current;
+        if (!tm || tabId === null) return true;
+        return tm.activeTabId === tabId;
+      },
+      onTabUpdate: (patch) => {
+        const tabId = initialTabIdRef.current;
+        if (tabId) tabManager.updateTab(tabId, patch);
+      },
+    }),
     onStage: (stage) => {
       startTopProgress();
       setMessage(stage);
@@ -324,17 +329,53 @@ export default function App() {
       );
     },
     onNavigate: (url) => {
-      void navigateToTarget(url);
+      navigateToTarget(url).catch((err) => console.warn("[Neuvillette] navigate failed:", err));
     },
     onFrameReady: async (frame) => {
       frame.frame.addEventListener("load", () => finishTopProgress());
       setMessage("");
+      // 将初始 frame 注册为第一个标签页（不触发 onCreateFrame，frame 已存在）
+      const initialId = tabManager.registerInitialTab(initialTarget);
+      initialTabIdRef.current = initialId;
+      isInitialLoadCompleteRef.current = true;
+      tabManager.setTabFrame(initialId, frame.frame, {
+        go: (url) => frame.go(String(url)),
+        back: () => frame.back(),
+        forward: () => frame.forward(),
+        reload: () => frame.reload(),
+      });
       await navigateToTarget(initialTarget);
     },
     setProxyStatus,
     setFailureNotice,
     setMessage,
   });
+
+  // 多标签状态管理（onCreateFrame 用于后续标签页的 frame 创建）
+  // 使用 ref 避免 tabManager ↔ callback 循环依赖
+  const tabManagerRef = useRef<ReturnType<typeof useTabManager> | null>(null);
+  const handleCreateFrame = useTabFrameFactory({
+    createTabFrameRef,
+    frameHostRef,
+    tabManagerRef,
+    currentUrlRef,
+    addressEditingRef,
+    setCurrentUrl,
+    setAddress,
+    setMessage,
+    toastTriggerRef,
+    navigateToTargetFn: (rawTarget) => { navigateToTarget(rawTarget).catch((err) => console.warn("[Neuvillette] navigateToTarget failed:", err)); },
+  });
+  const tabManager = useTabManager(handleCreateFrame, (tab) => {
+    // 切换到标签时同步地址栏和 shell URL
+    if (tab.url) {
+      setCurrentUrl(tab.url);
+      setAddress(tab.url);
+      replaceShellUrlTarget(tab.url);
+      starterHomeActiveRef.current = isRakkoSearchHomeUrl(tab.url);
+    }
+  });
+  tabManagerRef.current = tabManager;
 
   useEffect(() => {
     let active = true;
@@ -370,48 +411,46 @@ export default function App() {
   }, [themeMode]);
 
   useEffect(() => {
+    if (advancedCompatibility.reducedMotion) {
+      document.documentElement.dataset.reduceMotion = "";
+    } else {
+      delete document.documentElement.dataset.reduceMotion;
+    }
+  }, [advancedCompatibility.reducedMotion]);
+
+  useEffect(() => {
     writeAdvancedCompatibilityPreference(advancedCompatibility);
     runNavigationPreflightRef.current =
       advancedCompatibility.navigationPreflight ||
       shouldRunNavigationPreflight(window.location.search);
   }, [advancedCompatibility]);
 
-  useEffect(() => {
-    return () => {
-      if (toolbarCollapseTimerRef.current === null) return;
-      window.clearTimeout(toolbarCollapseTimerRef.current);
-      toolbarCollapseTimerRef.current = null;
-    };
-  }, []);
-
+  // 清理所有计时器
   useEffect(() => {
     return () => {
       clearTopProgressTimers();
+      if (toolbarCollapseTimerRef.current !== null) {
+        window.clearTimeout(toolbarCollapseTimerRef.current);
+        toolbarCollapseTimerRef.current = null;
+      }
+      if (floatingCloseTimerRef.current !== null) {
+        window.clearTimeout(floatingCloseTimerRef.current);
+      }
+      if (starterCloseTimerRef.current !== null) {
+        window.clearTimeout(starterCloseTimerRef.current);
+      }
+      if (surfaceCloseTimerRef.current !== null) {
+        window.clearTimeout(surfaceCloseTimerRef.current);
+      }
     };
   }, []);
 
-  const resetPositionRef = useRef(floatingDrag.resetPosition);
-  resetPositionRef.current = floatingDrag.resetPosition;
-
   useEffect(() => {
-    function clampStoredPosition() {
-      resetPositionRef.current();
-    }
-
+    const clampStoredPosition = () => floatingDrag.resetPosition();
     window.addEventListener("resize", clampStoredPosition);
     return () => window.removeEventListener("resize", clampStoredPosition);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- floatingDrag.resetPosition 稳定
   }, []);
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setSettingsOpen(false);
-    }
-
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [settingsOpen]);
 
   // 监听代理页面发出的导航请求（window.open / target="_blank" / pushState）
   useEffect(() => {
@@ -426,10 +465,18 @@ export default function App() {
 
       if (data.type === "neuvillette:navigate" && typeof data.url === "string") {
         if (starterHomeActiveRef.current) return;
-        void navigateToTarget(data.url);
+        navigateToTarget(data.url).catch((err) => console.warn("[Neuvillette] navigate message failed:", err));
       }
 
       if (data.type === "neuvillette:urlchange" && typeof data.url === "string") {
+        // 仅处理来自活跃标签页 iframe 的 URL 变更，避免后台标签页的导航覆盖地址栏。
+        const activeFrame = tabManager.activeTab?.iframeElement;
+        if (activeFrame && event.source !== activeFrame.contentWindow) {
+          return;
+        }
+
+        // 被动同步：iframe 上报的 URL 变化只同步壳层状态，不调用 navigateToTarget()，
+        // 避免把站点内部的 history.pushState/replaceState 变成代理层重新导航。
         const url = canonicalizeFrameReportedProxyUrl(
           data.url,
           currentUrlRef.current || address
@@ -438,10 +485,9 @@ export default function App() {
           // 起始页显示期间忽略隐藏 iframe 的滞后地址同步。
           return;
         }
-        if (url !== data.url) {
-          void navigateToTarget(url);
-          return;
-        }
+
+        // 状态级去重：规范化后的 URL 与当前 URL 相同时跳过状态更新。
+        if (url === currentUrlRef.current) return;
 
         setCurrentUrl(url);
         clearRecoveredFailureNotice();
@@ -455,6 +501,25 @@ export default function App() {
           setAddress(url);
         }
       }
+
+      // 页面标题同步：iframe 上报 document.title 变更
+      if (data.type === "neuvillette:titlechange" && typeof data.title === "string") {
+        const activeFrame = tabManager.activeTab?.iframeElement;
+        if (activeFrame && event.source !== activeFrame.contentWindow) {
+          return;
+        }
+        // 忽略空标题（about:blank 或卸载期间的滞后消息）
+        const title = (data.title as string).trim();
+        if (!title) return;
+
+        const activeId = tabManager.activeTabId;
+        if (activeId && tabManager.activeTab?.title !== title) {
+          tabManager.updateTab(activeId, { title });
+        }
+        if (!showRakkoSearchHome) {
+          document.title = title;
+        }
+      }
     }
 
     window.addEventListener("message", handleProxyMessage);
@@ -462,10 +527,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, proxyStatus]);
 
-  if (isAuthCallback) {
-    return <AuthCallbackPage />;
-  }
-
+  // viewportSurface 必须在 isAuthCallback 提前返回之前计算，否则 effect 会违反 hooks 规则。
   const ready = proxyStatus === "ready";
   const authenticated = Boolean(session?.authenticated);
   const challengeInfo = getGoogleChallengeInfo(currentUrl);
@@ -478,7 +540,84 @@ export default function App() {
     !visibleFailureNotice &&
     !challengeInfo.isChallenge &&
     isRakkoSearchHomeUrl(currentUrl);
-  const hideToolbarForStarter = showRakkoSearchHome && !settingsOpen;
+  const viewportSurface: ViewportSurface = !authenticated
+    ? "auth"
+    : proxyStatus === "loading"
+      ? "loading"
+      : proxyStatus === "error"
+        ? "error"
+        : visibleFailureNotice
+          ? "failure"
+          : challengeInfo.isChallenge
+            ? "challenge"
+            : showRakkoSearchHome
+              ? "starter"
+              : "proxy";
+
+  // Proxy 站点间域名切换也触发轻量过渡：key 带上主域名，同域内不反复闪。
+  const viewportSurfaceKey =
+    viewportSurface === "proxy"
+      ? `proxy:${domainLabel(currentUrl || address)}`
+      : viewportSurface;
+
+  const viewportTransition = useViewportTransition(
+    viewportSurface,
+    viewportSurfaceKey,
+    VIEWPORT_TRANSITION_MS
+  );
+
+  // 缓存最后的 failure notice 用于离场动画期间显示
+  if (visibleFailureNotice) lastFailureNoticeRef.current = visibleFailureNotice;
+
+  // 表面离场动画：当 login-gate / challenge-state / proxy-failure-state 从可见变为不可见时，先播放离场动画再卸载 DOM
+  const prevAuthRef = useRef(authenticated);
+  const prevChallengeRef = useRef(challengeInfo.isChallenge);
+  const prevFailureRef = useRef(Boolean(visibleFailureNotice));
+  useEffect(() => {
+    const wasAuth = prevAuthRef.current;
+    const wasChallenge = prevChallengeRef.current;
+    const wasFailure = prevFailureRef.current;
+    prevAuthRef.current = authenticated;
+    prevChallengeRef.current = challengeInfo.isChallenge;
+    prevFailureRef.current = Boolean(visibleFailureNotice);
+
+    let closingKey: "" | "login" | "challenge" | "failure" = "";
+    if (wasAuth === false && authenticated === true) closingKey = "login";
+    else if (wasChallenge === true && challengeInfo.isChallenge === false) closingKey = "challenge";
+    else if (wasFailure === true && !visibleFailureNotice) closingKey = "failure";
+
+    if (closingKey && !surfaceClosing) {
+      setSurfaceClosing(closingKey);
+      surfaceCloseTimerRef.current = window.setTimeout(() => {
+        setSurfaceClosing("");
+        surfaceCloseTimerRef.current = null;
+      }, 200);
+    }
+  }, [authenticated, challengeInfo.isChallenge, visibleFailureNotice, surfaceClosing]);
+
+  // 主页标题与地址栏：主页激活时统一替换为品牌信息
+  useEffect(() => {
+    if (showRakkoSearchHome) {
+      document.title = PRODUCT_NAME;
+      setAddress(HOME_DISPLAY_URL);
+    } else {
+      document.title = currentUrl
+        ? domainLabel(currentUrl)
+        : PRODUCT_NAME;
+    }
+    // 此 effect 仅响应主页进入/退出，不依赖 currentUrl 的连续变化，
+    // 避免代理页面导航时频繁重写 document.title（页面自己的 <title> 已足够）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRakkoSearchHome]);
+
+  if (isAuthCallback) {
+    return <AuthCallbackPage />;
+  }
+
+  // 首次加载时不显示顶栏以展示完整启动页；后续标签页的起始页保留顶栏。
+  const hideToolbarForStarter =
+    showRakkoSearchHome && !settingsOpen && !isInitialLoadCompleteRef.current;
+
   const appShellClassName = [
     "app-shell",
     !authenticated ? "auth-gate-shell" : "",
@@ -490,6 +629,7 @@ export default function App() {
     challengeInfo.isChallenge && challengeInfo.searchTerm
       ? `Search with ${PRODUCT_NAME}`
       : `Open ${PRODUCT_NAME}`;
+  const challengeDirectUrl = challengeInfo.originalUrl || currentUrl;
 
   async function handleLogin() {
     setMessage("");
@@ -515,7 +655,10 @@ export default function App() {
     }
   }
 
-  async function navigateToTarget(rawTarget: string) {
+  async function navigateToTarget(
+    rawTarget: string,
+    options: { skipNavigationPreflight?: boolean } = {}
+  ) {
     setMessage("");
 
     if (!session?.authenticated) {
@@ -523,12 +666,16 @@ export default function App() {
       return;
     }
 
-    if (!frameRef.current) {
+    // 使用活跃标签的 frame controller 进行导航，而非始终使用初始帧。
+    const activeController =
+      tabManager.activeTab?.frameController ?? frameRef.current;
+    if (!activeController) {
       setMessage("代理还在准备中");
       return;
     }
 
     startTopProgress();
+    setPageLoading(true);
 
     const targetUrl = canonicalizeProxyTargetUrl(normalizeAddressInput(rawTarget));
     const validation = await validateTargetUrl(targetUrl);
@@ -571,7 +718,7 @@ export default function App() {
     }
 
     let navigationUrl = validation.normalizedUrl;
-    if (runNavigationPreflightRef.current) {
+    if (runNavigationPreflightRef.current && !options.skipNavigationPreflight) {
       const diagnosis = await diagnoseTargetUrl(validation.normalizedUrl);
       const failureFromDiagnosis = failureNoticeFromDiagnose(
         diagnosis,
@@ -616,7 +763,8 @@ export default function App() {
       }
     }
 
-    frameRef.current.go(navigationUrl);
+    activeController.go(navigationUrl);
+    writeHistoryEntry(navigationUrl);
   }
   navigateToTargetRef.current = navigateToTarget;
 
@@ -635,11 +783,21 @@ export default function App() {
   }
 
   async function handleSearchHome() {
-    clearToolbarCollapseTimer();
-    setToolbarClosing(false);
+    handleShowToolbar();
     setSettingsOpen(false);
-    setToolbarCollapsed(false);
     setFailureNotice(null);
+    // 如果当前正在显示起始页，先播离场动画再导航
+    if (showRakkoSearchHome && !starterClosing) {
+      setStarterClosing(true);
+      starterCloseTimerRef.current = window.setTimeout(async () => {
+        setStarterClosing(false);
+        starterCloseTimerRef.current = null;
+        setInstantStarterHome(true);
+        await exitBrowserFullscreen();
+        await handleReset();
+      }, 240);
+      return;
+    }
     setInstantStarterHome(true);
     await exitBrowserFullscreen();
     await handleReset();
@@ -647,8 +805,10 @@ export default function App() {
 
   async function handleRetryFailure() {
     const retryUrl = failureNotice?.url || currentUrl || address;
+    const skipNavigationPreflight =
+      failureNotice?.kind === "access_control_challenge";
     setFailureNotice(null);
-    await navigateToTarget(retryUrl);
+    await navigateToTarget(retryUrl, { skipNavigationPreflight });
   }
 
   async function handleFailureHome() {
@@ -688,6 +848,19 @@ export default function App() {
   function handleShowToolbar() {
     clearToolbarCollapseTimer();
     setToolbarClosing(false);
+    // 浮动按钮先播放离场动画，再切到顶栏
+    if (toolbarCollapsed && !floatingControlClosing) {
+      setFloatingControlClosing(true);
+      if (floatingCloseTimerRef.current !== null) {
+        window.clearTimeout(floatingCloseTimerRef.current);
+      }
+      floatingCloseTimerRef.current = window.setTimeout(() => {
+        setToolbarCollapsed(false);
+        setFloatingControlClosing(false);
+        floatingCloseTimerRef.current = null;
+      }, 200);
+      return;
+    }
     setToolbarCollapsed(false);
   }
 
@@ -727,9 +900,7 @@ export default function App() {
     if (nextCollapsed) {
       handleCollapseToolbar();
     } else {
-      clearToolbarCollapseTimer();
-      setToolbarClosing(false);
-      setToolbarCollapsed(false);
+      handleShowToolbar();
     }
   }
 
@@ -746,10 +917,12 @@ export default function App() {
   }
 
   return (
+    <ErrorBoundary>
+    <TabProvider value={tabManager}>
     <main className={appShellClassName}>
-      {authenticated && topProgressVisible ? (
+      {authenticated && (topProgressVisible || topProgressClosing) ? (
         <div
-          className="top-progress"
+          className={`top-progress${topProgressClosing ? " closing" : ""}`}
           role="progressbar"
           aria-label="页面加载进度"
           aria-valuemin={0}
@@ -766,6 +939,7 @@ export default function App() {
 
       {authenticated && !toolbarCollapsed && !hideToolbarForStarter ? (
         <header className={topbarClassName}>
+          <TabBar />
           <form className="address-form" onSubmit={handleNavigate}>
             <button
               className="topbar-brand"
@@ -773,7 +947,7 @@ export default function App() {
               title="回到搜索主页"
               aria-label="回到搜索主页"
               disabled={!ready}
-              onClick={() => void handleSearchHome()}
+              onClick={() => { handleSearchHome().catch((err) => console.warn("[Neuvillette] search home failed:", err)); }}
             >
               <Search size={17} aria-hidden="true" />
               <span>{PRODUCT_NAME}</span>
@@ -784,44 +958,50 @@ export default function App() {
               title="返回"
               aria-label="返回"
               disabled={!ready}
-              onClick={() => frameRef.current?.back()}
+              onClick={() => (tabManager.activeTab?.frameController ?? frameRef.current)?.back()}
             >
               <ArrowLeft size={17} aria-hidden="true" />
             </button>
 
-            <label className="address-field">
-              <Lock size={15} aria-hidden="true" />
-              <input
-                value={address}
-                onFocus={() => {
-                  addressEditingRef.current = true;
-                }}
-                onBlur={() => {
-                  addressEditingRef.current = false;
-                }}
-                onChange={(event) => {
-                  addressEditingRef.current = true;
-                  setAddress(event.target.value);
-                }}
-                placeholder={DEFAULT_PROXY_PLACEHOLDER}
-                spellCheck={false}
-                disabled={!authenticated}
-                aria-label="地址"
-              />
-            </label>
+            <AddressField
+              address={address}
+              currentUrl={currentUrl}
+              pageTitle={tabManager.activeTab?.title || ""}
+              addressEditingRef={addressEditingRef}
+              onAddressChange={setAddress}
+              placeholder={DEFAULT_PROXY_PLACEHOLDER}
+              disabled={!authenticated}
+            />
             <button
-              className="icon-button"
+              className="icon-button tab-overview-btn"
               type="button"
-              title="设置"
-              aria-label="设置"
-              aria-expanded={settingsOpen}
-              onClick={() => {
+              title="标签页总览"
+              aria-label="标签页总览"
+              disabled={!ready}
+              onClick={() => tabManager.setTabOverviewOpen(true)}
+            >
+              <LayoutGrid size={17} aria-hidden="true" />
+              {tabManager.tabs.length > 0 ? (
+                <span className="tab-count-badge">
+                  {tabManager.tabs.length}
+                </span>
+              ) : null}
+            </button>
+            <MoreMenu
+              disabled={!ready}
+              onReload={() => {
+                const ctrl =
+                  tabManager.activeTab?.frameController ?? frameRef.current;
+                ctrl?.reload();
+              }}
+              onNavigate={(url) => {
+                navigateToTarget(url).catch((err) => console.warn("[Neuvillette] RakkoSearch navigate failed:", err));
+              }}
+              onOpenSettings={() => {
                 setSettingsNotice("");
                 setSettingsOpen(true);
               }}
-            >
-              <Settings size={17} aria-hidden="true" />
-            </button>
+            />
             <button
               className="icon-button"
               type="button"
@@ -833,35 +1013,45 @@ export default function App() {
             </button>
           </form>
         </header>
-      ) : authenticated && toolbarCollapsed && !hideToolbarForStarter ? (
-        <button
-          ref={floatingControlRef}
-          className={floatingDrag.floatingDragging ? "floating-control dragging" : "floating-control"}
-          type="button"
-          aria-label="展开顶栏"
-          title="展开顶栏"
-          style={{
-            transform: `translate3d(${floatingDrag.floatingPosition.x}px, ${floatingDrag.floatingPosition.y}px, 0)`
-          }}
+      ) : (authenticated && toolbarCollapsed && !hideToolbarForStarter) || floatingControlClosing ? (
+        <FloatingDomainControl
+          currentUrl={currentUrl}
+          address={address}
+          dragging={floatingDrag.floatingDragging}
+          position={floatingDrag.floatingPosition}
+          floatingControlRef={floatingControlRef}
+          tabCount={tabManager.tabs.length}
+          closing={floatingControlClosing}
           onPointerDown={floatingDrag.handlePointerDown}
           onPointerMove={floatingDrag.handlePointerMove}
           onPointerUp={floatingDrag.handlePointerEnd}
           onPointerCancel={floatingDrag.handlePointerEnd}
           onClick={handleFloatingClick}
-        >
-          <PanelTopOpen size={18} aria-hidden="true" />
-          <Move size={11} aria-hidden="true" className="floating-grip" />
-        </button>
+        />
       ) : null}
 
-      <section className="viewport-shell" aria-label="代理浏览器">
-        {!authenticated ? (
-          <div className="login-gate">
-            <div className="project-mark project-mark-large" aria-hidden="true">
-              <span className="project-mark-stroke stroke-a" />
-              <span className="project-mark-stroke stroke-b" />
-              <span className="project-mark-stroke stroke-c" />
-            </div>
+      <section
+        className="viewport-shell"
+        data-surface={viewportSurface}
+        data-surface-key={viewportSurfaceKey}
+        aria-label="代理浏览器"
+      >
+        {viewportTransition ? (
+          <div
+            key={viewportTransition.id}
+            className="viewport-transition"
+            data-from={viewportTransition.from}
+            data-to={viewportTransition.to}
+            aria-hidden="true"
+          />
+        ) : null}
+
+        {authenticated && proxyStatus !== "error" && pageLoading ? (
+          <LoadingSplash loadingUrl={currentUrl || address} />
+        ) : null}
+
+        {!authenticated || surfaceClosing === "login" ? (
+          <div className={`login-gate${surfaceClosing === "login" ? " closing" : ""}`}>
             <h1>{PRODUCT_NAME}</h1>
             <p>{sessionLoading ? "正在读取登录状态" : "请登录后启动代理浏览器"}</p>
             {message ? <p className="login-message">{message}</p> : null}
@@ -878,22 +1068,13 @@ export default function App() {
           </div>
         ) : null}
 
-        {authenticated && proxyStatus === "loading" ? (
-          <div className="loading-state">
-            <div className="project-mark" aria-hidden="true">
-              <span className="project-mark-stroke stroke-a" />
-              <span className="project-mark-stroke stroke-b" />
-              <span className="project-mark-stroke stroke-c" />
-            </div>
-          </div>
-        ) : null}
-
-        {authenticated && proxyStatus === "error" ? (
+        {authenticated && (proxyStatus === "error" || surfaceClosing === "failure") ? (
           <ProxyFailureView
             notice={
               visibleFailureNotice ||
               initializationFailedNotice(message || "代理初始化失败")
             }
+            closing={surfaceClosing === "failure"}
             onRetry={handleRetryFailure}
             onHome={handleFailureHome}
           />
@@ -906,22 +1087,34 @@ export default function App() {
           />
         ) : null}
 
-        {authenticated && proxyStatus !== "error" && visibleFailureNotice ? (
+        {authenticated && proxyStatus !== "error" && (visibleFailureNotice || surfaceClosing === "failure") ? (
           <ProxyFailureView
-            notice={visibleFailureNotice}
+            notice={visibleFailureNotice || lastFailureNoticeRef.current!}
+            closing={surfaceClosing === "failure"}
             onRetry={handleRetryFailure}
             onHome={handleFailureHome}
           />
         ) : null}
 
-        {authenticated && !visibleFailureNotice && challengeInfo.isChallenge ? (
-          <div className="challenge-state">
+        {authenticated && !visibleFailureNotice && (challengeInfo.isChallenge || surfaceClosing === "challenge") ? (
+          <div className={`challenge-state${surfaceClosing === "challenge" ? " closing" : ""}`}>
             <AlertCircle size={28} aria-hidden="true" />
             <h1>Google 正在要求真人验证</h1>
-            <p>代理内可能无法完成 reCAPTCHA，建议回到 {PRODUCT_NAME}。</p>
+            <p>
+              代理内无法保证完成 reCAPTCHA，请直接打开目标站点完成验证。
+            </p>
             <div className="challenge-actions">
-              <button
+              <a
                 className="login-button primary"
+                href={challengeDirectUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+                直接打开
+              </a>
+              <button
+                className="login-button"
                 type="button"
                 disabled={!ready}
                 onClick={handleDuckDuckGoFallback}
@@ -942,43 +1135,46 @@ export default function App() {
           </div>
         ) : null}
 
-        {showRakkoSearchHome ? (
+        {showRakkoSearchHome || starterClosing ? (
           <RakkoSearchHome
             disabled={!ready}
-            skipIntro={instantStarterHome}
+            skipIntro={instantStarterHome || isInitialLoadCompleteRef.current}
+            closing={starterClosing}
             onBeforeNavigate={requestBrowserFullscreen}
             onSearch={navigateToTarget}
           />
         ) : null}
       </section>
 
-      {settingsOpen ? (
-        <AppSettingsPanel
-          session={session}
-          sessionLoading={sessionLoading}
-          authenticated={authenticated}
-          ready={ready}
-          settingsNotice={settingsNotice}
-          message={message}
-          themeMode={themeMode}
-          toolbarCollapsed={toolbarCollapsed}
-          advancedCompatibility={advancedCompatibility}
-          onClose={() => setSettingsOpen(false)}
-          onLogin={() => void handleLogin()}
-          onLogout={() => void handleLogout()}
-          onDefaultSearch={() => void handleDefaultSearchFromSettings()}
-          onClearProxyData={() => void handleClearProxyData()}
-          onThemeModeChange={handleThemeModeChange}
-          onDefaultCollapsedChange={handleDefaultCollapsedChange}
-          onResetFloatingControl={handleResetFloatingControl}
-          onAdvancedCompatibilityChange={handleAdvancedCompatibilityChange}
-        />
-      ) : null}
+      <AnimatedSettingsLayer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        session={session}
+        sessionLoading={sessionLoading}
+        authenticated={authenticated}
+        ready={ready}
+        settingsNotice={settingsNotice}
+        message={message}
+        themeMode={themeMode}
+        toolbarCollapsed={toolbarCollapsed}
+        advancedCompatibility={advancedCompatibility}
+        onLogin={() => void handleLogin()}
+        onLogout={() => void handleLogout()}
+        onDefaultSearch={() => void handleDefaultSearchFromSettings()}
+        onClearProxyData={() => void handleClearProxyData()}
+        onThemeModeChange={handleThemeModeChange}
+        onDefaultCollapsedChange={handleDefaultCollapsedChange}
+        onResetFloatingControl={handleResetFloatingControl}
+        onAdvancedCompatibilityChange={handleAdvancedCompatibilityChange}
+      />
 
       <CompatibilityToast
         state={toastState}
         onDismiss={toastTrigger.dismiss}
       />
     </main>
+    <TabOverview />
+    </TabProvider>
+    </ErrorBoundary>
   );
 }

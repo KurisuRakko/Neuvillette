@@ -9,8 +9,10 @@ import type { CompatibilityAction, CompatibilityToastState } from "./types";
 
 const TOAST_AUTO_DISMISS_MS = 8_000;
 const TOAST_DEDUP_WINDOW_MS = 30_000;
-export const RAKKO_CONNECT_TOAST_MESSAGE =
-  "这个页面可能无法正常运行，建议使用 Rakko Connect+ 运行";
+export const OPEN_DIRECT_TOAST_MESSAGE =
+  "这个页面可能无法在代理内完成验证，建议直接打开目标站点";
+/** @deprecated 旧名称保留给未迁移调用，文案语义已经改为直接打开目标站点。 */
+export const RAKKO_CONNECT_TOAST_MESSAGE = OPEN_DIRECT_TOAST_MESSAGE;
 
 /** toast 去重记录：host + kind → 上次展示时间戳 */
 const recentToastKeys = new Map<string, number>();
@@ -56,16 +58,65 @@ function hostFromUrl(url: string | undefined): string {
   }
 }
 
-/** 对不确定的验证码/风控页面统一提示用户改用 Rakko Connect+。 */
+/** 对不确定的验证码/风控页面统一提示用户直接打开目标站点。 */
+export function triggerOpenDirectToastForUrl(
+  trigger: ToastTrigger,
+  url?: string,
+  kind = "captcha_or_bot_protection"
+): void {
+  trigger.show(hostFromUrl(url), kind, "open_direct");
+}
+
+/** @deprecated 保留旧导出名，实际行为已改为直接打开目标站点。 */
 export function triggerRakkoConnectToastForUrl(
   trigger: ToastTrigger,
   url?: string,
   kind = "captcha_or_bot_protection"
 ): void {
-  trigger.show(hostFromUrl(url), kind, "use_rakko_connect_plus");
+  triggerOpenDirectToastForUrl(trigger, url, kind);
 }
 
-/** 从兼容提示文案中识别验证码/风控类问题，并触发 Rakko Connect+ toast。 */
+/**
+ * 从风险代码中判断是否应触发直接打开 toast。
+ * challenge/WAF/captcha/rate-limit 类风险统一为 open_direct。
+ */
+const toastDirectAccessRiskCodes = new Set([
+  "cloudflare_challenge",
+  "akamai_bot_manager",
+  "imperva_incapsula",
+  "datadome_challenge",
+  "perimeterx_challenge",
+  "f5_shape_challenge",
+  "hcaptcha_challenge",
+  "recaptcha_challenge",
+  "turnstile_challenge",
+  "sucuri_waf",
+  "cloudfront_waf",
+  "fastly_waf",
+  "barracuda_waf",
+  "generic_waf",
+  "rate_limited",
+  "access_denied"
+]);
+
+/** 根据风险代码触发直接打开 toast，跳过 Cloudflare 525 等不可操作的错误。 */
+export function maybeTriggerToastFromRiskCodes(
+  trigger: ToastTrigger,
+  riskCodes: string[] | undefined,
+  url?: string
+): void {
+  if (!riskCodes || riskCodes.length === 0) return;
+
+  const hasActionableRisk = riskCodes.some((code) =>
+    toastDirectAccessRiskCodes.has(code)
+  );
+  if (hasActionableRisk) {
+    const primaryRisk = riskCodes[0];
+    triggerOpenDirectToastForUrl(trigger, url, primaryRisk);
+  }
+}
+
+/** 从兼容提示文案中识别验证码/风控类问题，并触发直接打开提示。 */
 export function maybeTriggerCompatibilityToast(
   trigger: ToastTrigger,
   message: string,
@@ -102,9 +153,17 @@ export function maybeTriggerCompatibilityToast(
     lowerMessage.includes("人机验证") ||
     lowerMessage.includes("机器人") ||
     lowerMessage.includes("waf") ||
-    lowerMessage.includes("防火墙")
+    lowerMessage.includes("防火墙") ||
+    lowerMessage.includes("rate limit") ||
+    lowerMessage.includes("限流") ||
+    lowerMessage.includes("too many requests") ||
+    lowerMessage.includes("429") ||
+    lowerMessage.includes("sucuri") ||
+    lowerMessage.includes("fastly") ||
+    lowerMessage.includes("barracuda") ||
+    lowerMessage.includes("cloudfront")
   ) {
-    triggerRakkoConnectToastForUrl(trigger, url);
+    triggerOpenDirectToastForUrl(trigger, url);
   }
 }
 
@@ -124,16 +183,31 @@ export function useCompatibilityToast(): {
   });
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const closingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const clearTimer = () => {
     if (dismissTimerRef.current !== null) {
       clearTimeout(dismissTimerRef.current);
       dismissTimerRef.current = null;
     }
+    if (closingTimerRef.current !== null) {
+      clearTimeout(closingTimerRef.current);
+      closingTimerRef.current = null;
+    }
   };
 
+  /** 先播离场动画，再真正移除 DOM */
   const dismiss = () => {
     clearTimer();
-    setState((prev) => ({ ...prev, visible: false }));
+    // 如果已经在离场中，不再重复触发
+    setState((prev) => {
+      if (prev.closing) return prev;
+      return { ...prev, closing: true };
+    });
+    closingTimerRef.current = setTimeout(() => {
+      setState((prev) => ({ ...prev, visible: false, closing: false }));
+      closingTimerRef.current = null;
+    }, 200);
   };
 
   const trigger: ToastTrigger = {
@@ -147,7 +221,7 @@ export function useCompatibilityToast(): {
         visible: true,
         host,
         kind,
-        message: RAKKO_CONNECT_TOAST_MESSAGE,
+        message: OPEN_DIRECT_TOAST_MESSAGE,
         action,
       });
 

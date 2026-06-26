@@ -1,38 +1,54 @@
-import http from "node:http";
-import https from "node:https";
+import http, { Agent as HttpAgent } from "node:http";
+import https, { Agent as HttpsAgent } from "node:https";
 import type { LookupFunction } from "node:net";
 import type { AppConfig, DiagnosticInfo } from "./types.js";
+
+// 专用 HTTP Agent，开启 keepAlive 以避免每次预检/DNS 探测都重新建立 TCP+TLS 连接
+// 使用 Chrome-like TLS 密码套件顺序降低指纹可识别性
+const preflightHttpAgent = new HttpAgent({ keepAlive: true });
+const preflightHttpsAgent = new HttpsAgent({
+  keepAlive: true,
+  ciphers: [
+    "TLS_AES_128_GCM_SHA256",
+    "TLS_AES_256_GCM_SHA384",
+    "TLS_CHACHA20_POLY1305_SHA256",
+    "ECDHE-ECDSA-AES128-GCM-SHA256",
+    "ECDHE-RSA-AES128-GCM-SHA256",
+    "ECDHE-ECDSA-AES256-GCM-SHA384",
+    "ECDHE-RSA-AES256-GCM-SHA384",
+    "ECDHE-ECDSA-CHACHA20-POLY1305",
+    "ECDHE-RSA-CHACHA20-POLY1305",
+    "ECDHE-RSA-AES128-SHA",
+    "ECDHE-RSA-AES256-SHA",
+    "AES128-GCM-SHA256",
+    "AES256-GCM-SHA384",
+    "AES128-SHA",
+    "AES256-SHA",
+  ].join(":"),
+  honorCipherOrder: true,
+});
+
+/** 关闭预检 Agent 的连接池，在服务关闭时调用 */
+export function closePreflightAgents(): void {
+  preflightHttpAgent.destroy();
+  preflightHttpsAgent.destroy();
+}
 import {
   assertProxyUrlAllowed,
   createSafeLookup,
   formatProxyValidationError,
   isProxySecurityBlockedError,
-  SECURITY_LEVEL_UNSUPPORTED_CODE,
   resolveAndValidateHostname,
   validateProxyInput
 } from "./security/urlGuard.js";
+import {
+  buildPreflightDiagnostics,
+  buildSecurityBlockedRisk,
+  describeProxyPreflightRisks,
+  type ProxyPreflightRisk
+} from "./proxyRiskClassifiers.js";
 
-export type ProxyPreflightRisk = {
-  code:
-    | "cloudflare_challenge"
-    | "cloudflare_ssl_handshake_failed"
-    | "akamai_bot_manager"
-    | "imperva_incapsula"
-    | "datadome_challenge"
-    | "hcaptcha_challenge"
-    | "rate_limited"
-    | "access_denied"
-    | "legal_or_region_block"
-    | "upstream_error"
-    | "frame_blocked"
-    | "csp_frame_ancestors"
-    | "security_level_unsupported"
-    | "media_limit"
-    | "login_required"
-    | "empty_page"
-    | "preflight_failed";
-  message: string;
-};
+export type { ProxyPreflightRisk } from "./proxyRiskClassifiers.js";
 
 export type ProxyResponseHeaderDiagnostics = {
   contentType?: string;
@@ -47,6 +63,8 @@ export type ProxyResponseHeaderDiagnostics = {
   cacheControl?: string;
   wwwAuthenticate?: string;
   setCookieCount?: number;
+  xNwsLogUuid?: string;
+  xAzureRef?: string;
 };
 
 export type ProxyDocumentDiagnostic = {
@@ -102,14 +120,14 @@ export type ProxyPreflightResult =
 
 type HeaderMap = Record<string, string | string[] | undefined>;
 
-const preflightTimeoutMs = 5_000;
-const documentProbeTimeoutMs = 6_000;
+const preflightTimeoutMs = 12_000;
+const preflightRetryTimeoutMs = 18_000;
+const documentProbeTimeoutMs = 15_000;
 const documentSampleLimitBytes = 96 * 1024;
 const staticResourceProbeLimit = 6;
 const maxRedirects = 3;
 const browserLikeUserAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
 function headerValue(headers: HeaderMap, name: string): string {
   const value = headers[name.toLowerCase()];
   return Array.isArray(value) ? value.join(", ") : value || "";
@@ -141,171 +159,10 @@ export function summarizeDiagnosticHeaders(
     retryAfter: optionalHeader(headers, "retry-after"),
     cacheControl: optionalHeader(headers, "cache-control"),
     wwwAuthenticate: optionalHeader(headers, "www-authenticate"),
-    setCookieCount: headerCount(headers, "set-cookie")
+    setCookieCount: headerCount(headers, "set-cookie"),
+    xNwsLogUuid: optionalHeader(headers, "x-nws-log-uuid"),
+    xAzureRef: optionalHeader(headers, "x-azure-ref"),
   };
-}
-
-function isHtmlLike(headers: HeaderMap, status: number): boolean {
-  const contentType = headerValue(headers, "content-type").toLowerCase();
-  return (
-    contentType.includes("text/html") ||
-    contentType.includes("application/xhtml") ||
-    (!contentType && status >= 400)
-  );
-}
-
-export function describeProxyPreflightRisks(
-  status: number,
-  headers: HeaderMap,
-  options: { includeEmbedPolicyRisks?: boolean } = {}
-): ProxyPreflightRisk[] {
-  const risks: ProxyPreflightRisk[] = [];
-  const server = headerValue(headers, "server").toLowerCase();
-  const cfMitigated = headerValue(headers, "cf-mitigated").toLowerCase();
-  const xFrameOptions = headerValue(headers, "x-frame-options").toLowerCase();
-  const csp = headerValue(headers, "content-security-policy").toLowerCase();
-  const htmlLike = isHtmlLike(headers, status);
-  const setCookie = headerValue(headers, "set-cookie").toLowerCase();
-  const cloudflareSslHandshakeFailed =
-    status === 525 && server.includes("cloudflare");
-
-  if (cloudflareSslHandshakeFailed) {
-    risks.push({
-      code: "cloudflare_ssl_handshake_failed",
-      message:
-        "Cloudflare 与目标源站 SSL 握手失败，目标站点上游可能暂时不可用，请稍后重试"
-    });
-  }
-
-  if (
-    cfMitigated.includes("challenge") ||
-    (server.includes("cloudflare") && [403, 429, 503].includes(status))
-  ) {
-    risks.push({
-      code: "cloudflare_challenge",
-      message:
-        "目标站点正在进行 Cloudflare/浏览器验证，代理内可能无法通过，可尝试直接打开"
-    });
-  }
-
-  // Akamai Bot Manager / Akamai CDN 风控挑战
-  if (
-    server.includes("akamai") ||
-    headerValue(headers, "x-akamai-request-id").length > 0
-  ) {
-    if ([403, 429].includes(status)) {
-      risks.push({
-        code: "akamai_bot_manager",
-        message:
-          "目标站点正在使用 Akamai 防护进行访问控制，代理内可能受限"
-      });
-    }
-  }
-
-  // Imperva/Incapsula 反自动化
-  if (
-    server.includes("incapsula") ||
-    /visid_incap_/i.test(setCookie) ||
-    headerValue(headers, "x-iinfo").length > 0
-  ) {
-    risks.push({
-      code: "imperva_incapsula",
-      message:
-        "目标站点正在使用 Imperva/Incapsula 安全防护，代理内可能被拦截"
-    });
-  }
-
-  // DataDome 反机器人
-  if (
-    server.includes("datadome") ||
-    headerValue(headers, "x-datadome").length > 0
-  ) {
-    risks.push({
-      code: "datadome_challenge",
-      message:
-        "目标站点正在使用 DataDome 反机器人防护，代理内可能被检测"
-    });
-  }
-
-  if (status === 429) {
-    risks.push({
-      code: "rate_limited",
-      message: "目标站点正在限流或怀疑自动化访问，代理内可能暂时不可用"
-    });
-  }
-
-  // 401 → 目标站点要求身份验证（登录墙）
-  if (status === 401) {
-    const wwwAuth = headerValue(headers, "www-authenticate");
-    if (wwwAuth) {
-      risks.push({
-        code: "login_required",
-        message: "目标站点要求登录认证，代理内登录后可继续浏览"
-      });
-    } else {
-      risks.push({
-        code: "access_denied",
-        message: "目标站点拒绝了代理请求，可能需要登录、地区/IP 验证或禁止代理访问"
-      });
-    }
-  }
-
-  if (status === 403) {
-    // 检查响应是否为媒体资源被 DRM/区域限制阻断
-    const ct = headerValue(headers, "content-type").toLowerCase();
-    if (ct.includes("video/") || ct.includes("audio/") || ct.includes("application/vnd.apple.mpegurl")) {
-      risks.push({
-        code: "media_limit",
-        message: "目标站点的媒体资源可能受 DRM 保护或存在地区限制，代理内无法播放"
-      });
-    } else {
-      risks.push({
-        code: "access_denied",
-        message: "目标站点拒绝了代理请求，可能需要登录、地区/IP 验证或禁止代理访问"
-      });
-    }
-  }
-
-  if (status === 451) {
-    risks.push({
-      code: "legal_or_region_block",
-      message: "目标站点因法律或地区限制拒绝访问，代理无法保证可用"
-    });
-  }
-
-  if (
-    [500, 502, 503, 520, 521, 522, 523, 524].includes(status) ||
-    (status === 525 && !cloudflareSslHandshakeFailed)
-  ) {
-    risks.push({
-      code: "upstream_error",
-      message: "目标站点或上游防护返回错误，代理内可能无法稳定打开"
-    });
-  }
-
-  // hCaptcha 检测（set-cookie 或 server 中出现 hcaptcha）
-  if (/hcaptcha/i.test(setCookie) || /hcaptcha/i.test(server)) {
-    risks.push({
-      code: "hcaptcha_challenge",
-      message: "目标站点正在使用 hCaptcha 人机验证，代理内无法完成"
-    });
-  }
-
-  if (options.includeEmbedPolicyRisks && htmlLike && xFrameOptions) {
-    risks.push({
-      code: "frame_blocked",
-      message: "目标站点声明限制 iframe 嵌入，若页面空白请使用直接打开"
-    });
-  }
-
-  if (options.includeEmbedPolicyRisks && htmlLike && /\bframe-ancestors\b/.test(csp)) {
-    risks.push({
-      code: "csp_frame_ancestors",
-      message: "目标站点设置了 frame-ancestors 嵌入策略，代理内可能显示不完整"
-    });
-  }
-
-  return risks;
 }
 
 type PreflightMethod = "HEAD" | "GET";
@@ -313,7 +170,8 @@ type PreflightMethod = "HEAD" | "GET";
 function requestProbe(
   url: URL,
   config: AppConfig,
-  method: PreflightMethod
+  method: PreflightMethod,
+  timeoutMs?: number
 ): Promise<{ status: number; headers: HeaderMap; finalUrl: string }> {
   const client = url.protocol === "https:" ? https : http;
   const safeLookup = createSafeLookup(config) as LookupFunction;
@@ -329,14 +187,17 @@ function requestProbe(
     headers.Range = "bytes=0-0";
   }
 
+  const effectiveTimeout = timeoutMs ?? preflightTimeoutMs;
+
   return new Promise((resolve, reject) => {
     const request = client.request(
       url,
       {
         method,
-        timeout: preflightTimeoutMs,
+        timeout: effectiveTimeout,
         lookup: safeLookup,
-        headers
+        headers,
+        agent: url.protocol === "https:" ? preflightHttpsAgent : preflightHttpAgent
       },
       (response) => {
         const result = {
@@ -360,12 +221,13 @@ function requestProbe(
 
 async function requestTarget(
   url: URL,
-  config: AppConfig
+  config: AppConfig,
+  timeoutMs?: number
 ): Promise<{ status: number; headers: HeaderMap; finalUrl: string }> {
-  const headResponse = await requestProbe(url, config, "HEAD");
+  const headResponse = await requestProbe(url, config, "HEAD", timeoutMs);
 
-  if ([400, 405, 501].includes(headResponse.status)) {
-    return requestProbe(url, config, "GET");
+  if ([400, 403, 404, 405, 501].includes(headResponse.status)) {
+    return requestProbe(url, config, "GET", timeoutMs);
   }
 
   return headResponse;
@@ -383,12 +245,13 @@ function resolveRedirect(currentUrl: URL, location: string | undefined): URL | n
 
 async function requestHeadFollowingRedirects(
   initialUrl: URL,
-  config: AppConfig
+  config: AppConfig,
+  timeoutMs?: number
 ): Promise<{ status: number; headers: HeaderMap; finalUrl: string }> {
   let currentUrl = initialUrl;
 
   for (let index = 0; index <= maxRedirects; index += 1) {
-    const response = await requestTarget(currentUrl, config);
+    const response = await requestTarget(currentUrl, config, timeoutMs);
     const location = headerValue(response.headers, "location");
     const nextUrl = resolveRedirect(currentUrl, location);
 
@@ -461,7 +324,8 @@ function requestDocumentSampleOnce(
         method: "GET",
         timeout: documentProbeTimeoutMs,
         lookup: safeLookup,
-        headers
+        headers,
+        agent: url.protocol === "https:" ? preflightHttpsAgent : preflightHttpAgent
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -663,10 +527,10 @@ async function probeStaticResources(
     };
   }
 
-  const samples: ProxyResourceDiagnostic[] = [];
-  for (const candidate of candidates) {
-    samples.push(await probeStaticResource(candidate, config));
-  }
+  // 并行探测所有候选静态资源，避免串行等待
+  const samples = await Promise.all(
+    candidates.map((candidate) => probeStaticResource(candidate, config))
+  );
 
   return {
     checked: true,
@@ -786,60 +650,6 @@ export async function diagnoseAo3Target(
   }
 }
 
-function buildPreflightDiagnostics(risks: ProxyPreflightRisk[]): DiagnosticInfo {
-  const riskKind = risks.length > 0 ? risks[0].code : undefined;
-  const stage = risks.length > 0 ? "risk" : "done";
-  const blocking = riskKind === SECURITY_LEVEL_UNSUPPORTED_CODE;
-
-  let suggestedAction: DiagnosticInfo["suggestedAction"];
-  if (!riskKind) {
-    suggestedAction = undefined;
-  } else if (blocking) {
-    suggestedAction = undefined;
-  } else if (
-    riskKind === "cloudflare_challenge" ||
-    riskKind === "akamai_bot_manager" ||
-    riskKind === "imperva_incapsula" ||
-    riskKind === "datadome_challenge" ||
-    riskKind === "hcaptcha_challenge"
-  ) {
-    suggestedAction = "use_rakko_connect_plus";
-  } else if (riskKind === "media_limit") {
-    // DRM/区域限制 → 建议 Rakko Connect+（真实浏览器环境可绕过部分限制）
-    suggestedAction = "use_rakko_connect_plus";
-  } else if (riskKind === "login_required") {
-    // 登录要求 → 提示用户登录后刷新
-    suggestedAction = "retry";
-  } else if (riskKind === "empty_page") {
-    suggestedAction = "retry";
-  } else if (riskKind === "access_denied" || riskKind === "legal_or_region_block" ||
-             riskKind === "frame_blocked" || riskKind === "csp_frame_ancestors") {
-    suggestedAction = "open_direct";
-  } else {
-    suggestedAction = "retry";
-  }
-
-  return {
-    stage,
-    riskKind,
-    blocking,
-    retryable:
-      riskKind === "preflight_failed" ||
-      riskKind === "rate_limited" ||
-      riskKind === "upstream_error" ||
-      riskKind === "cloudflare_ssl_handshake_failed" ||
-      riskKind === "empty_page",
-    suggestedAction
-  };
-}
-
-function buildSecurityBlockedRisk(): ProxyPreflightRisk {
-  return {
-    code: SECURITY_LEVEL_UNSUPPORTED_CODE,
-    message: "该站点不支持在当前安全级别下通过代理访问"
-  };
-}
-
 function buildSecurityBlockedPreflightResult(
   rawUrl: string,
   risks: ProxyPreflightRisk[]
@@ -890,11 +700,80 @@ export async function preflightProxyTarget(
       risks,
       diagnostics: buildPreflightDiagnostics(risks)
     };
-  } catch {
+  } catch (error) {
+    const classifyError = (err: unknown) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const errCode =
+        err instanceof Error && "code" in err
+          ? (err as NodeJS.ErrnoException).code
+          : undefined;
+      return {
+        isTimeout:
+          /timed?\s*out|timeout/i.test(errMsg) ||
+          errCode === "ETIMEDOUT",
+        isDns:
+          /ENOTFOUND|EAI_AGAIN|getaddrinfo|dns/i.test(errMsg) ||
+          errCode === "ENOTFOUND",
+        isTls:
+          errCode === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+          errCode === "DEPTH_ZERO_SELF_SIGNED_CERT" ||
+          errCode === "CERT_HAS_EXPIRED" ||
+          errCode === "ERR_SSL_VERSION_OR_CIPHER_MISMATCH" ||
+          errCode === "ERR_SSL_PINNED_PUBKEY_NOT_IN_CERT_CHAIN" ||
+          errCode === "ERR_TLS_CERT_ALTNAME_INVALID" ||
+          errCode === "CERT_REVOKED" ||
+          errCode === "CERT_UNTRUSTED" ||
+          /ssl|tls|certificate|unable to verify/i.test(errMsg),
+        errMsg,
+        errCode,
+      };
+    };
+
+    const firstClassification = classifyError(error);
+
+    // 超时自动重试（使用更长的超时时间，处理跨国慢速站点）
+    if (firstClassification.isTimeout) {
+      try {
+        const retryResponse = await requestHeadFollowingRedirects(url, config, preflightRetryTimeoutMs);
+        const risks = describeProxyPreflightRisks(retryResponse.status, retryResponse.headers, {
+          includeEmbedPolicyRisks: options.includeEmbedPolicyRisks
+        });
+        return {
+          ok: true,
+          normalizedUrl: url.href,
+          finalUrl: retryResponse.finalUrl,
+          status: retryResponse.status,
+          responseHeaders: summarizeDiagnosticHeaders(retryResponse.headers),
+          risks,
+          diagnostics: buildPreflightDiagnostics(risks)
+        };
+      } catch (_retryError) {
+        // 重试也失败了，继续使用原来的错误分类
+      }
+    }
+
+    const { isTimeout, isDns, isTls, errMsg } = firstClassification;
+
+    const riskCode = isTimeout
+      ? "timeout"
+      : isDns
+        ? "dns_failure"
+        : isTls
+          ? "tls_error"
+          : "preflight_failed";
+
+    const riskMessage = isTimeout
+      ? "预检请求超时，目标站点可能暂时不可用，请稍后重试"
+      : isDns
+        ? "目标站点 DNS 解析失败，请检查地址是否正确或稍后重试"
+        : isTls
+          ? "目标站点的 TLS/SSL 证书验证失败，代理无法建立安全连接，建议直接打开目标站点"
+          : "导航前兼容预检失败，仍会尝试代理加载目标页面";
+
     const risks: ProxyPreflightRisk[] = [
       {
-        code: "preflight_failed",
-        message: "导航前兼容预检失败，仍会尝试代理加载目标页面"
+        code: riskCode,
+        message: riskMessage
       }
     ];
     return {

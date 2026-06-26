@@ -1,0 +1,228 @@
+/* 页面表面切换过渡动效 —— 方向感增强，不同表面有不同但克制的过渡风格。 */
+
+.viewport-shell {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* 过渡遮罩：利用 data-from/data-to 选择不同的扫光方向和风格 */
+.viewport-transition {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  animation: vp-sweep-neutral 360ms var(--motion-smooth) both;
+}
+
+/* —— 从登录/加载进入代理 —— */
+.viewport-transition[data-from="auth"][data-to="proxy"],
+.viewport-transition[data-from="loading"][data-to="proxy"] {
+  background:
+    linear-gradient(
+      135deg,
+      transparent 20%,
+      color-mix(in srgb, var(--color-neutral-1), transparent 14%) 42%,
+      color-mix(in srgb, var(--color-neutral-2), transparent 22%) 58%,
+      transparent 80%
+    );
+  animation-name: vp-reveal-expand;
+}
+
+/* —— 从代理回搜索主页 —— */
+.viewport-transition[data-from="proxy"][data-to="starter"] {
+  background:
+    linear-gradient(
+      180deg,
+      transparent,
+      color-mix(in srgb, var(--color-neutral-1), transparent 18%) 34%,
+      color-mix(in srgb, var(--color-neutral-2), transparent 26%) 62%,
+      transparent
+    );
+  animation-name: vp-reveal-rise;
+}
+
+/* —— 进入挑战/失败表面 —— */
+.viewport-transition[data-from="proxy"][data-to="failure"],
+.viewport-transition[data-from="proxy"][data-to="challenge"] {
+  background:
+    linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--color-warning), transparent 80%) 30%,
+      color-mix(in srgb, var(--color-error), transparent 82%) 70%,
+      transparent
+    );
+  animation-name: vp-alert-in;
+}
+
+/* —— 离开挑战/失败表面 —— */
+.viewport-transition[data-from="failure"][data-to="proxy"],
+.viewport-transition[data-from="challenge"][data-to="proxy"] {
+  background:
+    linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--color-neutral-2), transparent 18%) 30%,
+      transparent
+    );
+  animation-name: vp-alert-out;
+}
+
+/* —— 进入登录/加载表面 —— */
+.viewport-transition[data-to="auth"],
+.viewport-transition[data-to="loading"] {
+  background:
+    linear-gradient(
+      0deg,
+      transparent,
+      color-mix(in srgb, var(--color-neutral-1), transparent 12%) 45%,
+      transparent
+    );
+  animation-name: vp-fade-scale-in;
+}
+
+/* —— 代理 iframe 进入时轻量淡入 + 去模糊 —— */
+.frame-host.active {
+  animation: vp-frame-enter 280ms var(--motion-smooth) both;
+}
+
+/* —— instant 搜索主页进入时轻微上浮 + 去模糊 —— */
+.rakko-search-home.instant {
+  animation: vp-surface-enter 280ms var(--motion-smooth) both;
+}
+
+/* ======= 关键帧 ======= */
+
+/* 默认中性扫光（仅限通用过渡） */
+@keyframes vp-sweep-neutral {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px) scale(1.004);
+  }
+  38% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(6px) scale(1);
+  }
+}
+
+/* 展开式进入：斜向扩散，表达"打开新页面" */
+@keyframes vp-reveal-expand {
+  0% {
+    opacity: 0;
+    clip-path: inset(30% 20% 30% 20% round 8px);
+    filter: blur(4px);
+  }
+  30% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0 round 0);
+    filter: blur(0);
+  }
+}
+
+/* 上升式：从代理回主页，轻量上浮 */
+@keyframes vp-reveal-rise {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(12px) scale(0.99);
+  }
+  36% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 警告类进入：微红色调快速闪过 */
+@keyframes vp-alert-in {
+  0% {
+    opacity: 0;
+    filter: blur(5px);
+  }
+  25% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(0);
+  }
+}
+
+/* 警告类退出：干净过渡回正常 */
+@keyframes vp-alert-out {
+  0% {
+    opacity: 0;
+    filter: blur(3px);
+  }
+  20% {
+    opacity: 0.22;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(0);
+  }
+}
+
+/* 淡入缩放：登录/加载表面 */
+@keyframes vp-fade-scale-in {
+  0% {
+    opacity: 0;
+    filter: blur(3px);
+    transform: scale(0.995);
+  }
+  40% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+/* 代理 iframe 进入 */
+@keyframes vp-frame-enter {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: scale(0.996);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+/* 搜索主页快速进入 */
+@keyframes vp-surface-enter {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(8px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewport-transition,
+  .frame-host.active,
+  .rakko-search-home.instant {
+    animation: none;
+    transition: none;
+  }
+}

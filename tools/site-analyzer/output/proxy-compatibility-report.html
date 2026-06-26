@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Neuvillette 代理兼容性报告</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; color: #333; padding: 20px; }
+  .container { max-width: 1400px; margin: 0 auto; }
+  h1 { font-size: 24px; margin-bottom: 8px; }
+  .subtitle { color: #666; margin-bottom: 24px; }
+  .summary { display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+  .summary-card { background: white; border-radius: 8px; padding: 16px 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); min-width: 140px; }
+  .summary-card .label { font-size: 12px; color: #666; text-transform: uppercase; }
+  .summary-card .value { font-size: 28px; font-weight: 700; }
+  .compat-yes .value { color: #2e7d32; }
+  .compat-partial .value { color: #f57f17; }
+  .compat-no .value { color: #c62828; }
+  .charts { display: flex; gap: 24px; margin-bottom: 24px; flex-wrap: wrap; }
+  .chart { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex: 1; min-width: 300px; }
+  .chart h3 { margin-bottom: 12px; font-size: 16px; }
+  .bar-item { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .bar-item span:first-child { min-width: 120px; text-align: right; }
+  .bar { flex: 1; height: 16px; background: #e0e0e0; border-radius: 8px; overflow: hidden; }
+  .fill { height: 100%; background: #1976d2; border-radius: 8px; transition: width 0.3s; }
+  table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); font-size: 13px; }
+  th { background: #1976d2; color: white; padding: 10px 8px; text-align: left; position: sticky; top: 0; }
+  td { padding: 8px; border-bottom: 1px solid #eee; }
+  tr:hover { background: #f5f5f5; }
+  .compat-yes { border-left: 3px solid #2e7d32; }
+  .compat-partial { border-left: 3px solid #f57f17; }
+  .compat-no { border-left: 3px solid #c62828; }
+  .compat-unknown { border-left: 3px solid #9e9e9e; }
+  .critical-score { background: white; border-radius: 8px; padding: 16px 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 24px; }
+  .critical-score h3 { margin-bottom: 8px; }
+  .progress { height: 24px; background: #e0e0e0; border-radius: 12px; overflow: hidden; }
+  .progress-fill { height: 100%; background: linear-gradient(90deg, #c62828, #f57f17, #2e7d32); border-radius: 12px; transition: width 0.3s; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🔍 Neuvillette 代理兼容性报告</h1>
+  <p class="subtitle">基于对 Top 100 个热门站点的 HTTP 探测分析 | 2026-06-25</p>
+
+  <div class="summary">
+    <div class="summary-card"><div class="label">总站点数</div><div class="value">100</div></div>
+    <div class="summary-card compat-yes"><div class="label">✅ 兼容</div><div class="value">0</div></div>
+    <div class="summary-card compat-partial"><div class="label">⚠️ 部分兼容</div><div class="value">63</div></div>
+    <div class="summary-card compat-no"><div class="label">❌ 不兼容</div><div class="value">5</div></div>
+    <div class="summary-card compat-unknown"><div class="label">❓ 未知</div><div class="value">32</div></div>
+  </div>
+
+  <div class="critical-score">
+    <h3>🔴 关键站点兼容率: 25/40 (63%)</h3>
+    <div class="progress"><div class="progress-fill" style="width:63%"></div></div>
+  </div>
+
+  <div class="charts">
+    <div class="chart">
+      <h3>WAF/CDN 分布 (Top 10)</h3>
+      <div class="bar-item"><span>Varnish</span><div class="bar"><div class="fill" style="width:22%"></div></div><span>22 (22%)</span></div><div class="bar-item"><span>Cloudflare</span><div class="bar"><div class="fill" style="width:17%"></div></div><span>17 (17%)</span></div><div class="bar-item"><span>AWS CloudFront</span><div class="bar"><div class="fill" style="width:12%"></div></div><span>12 (12%)</span></div><div class="bar-item"><span>Akamai</span><div class="bar"><div class="fill" style="width:7%"></div></div><span>7 (7%)</span></div><div class="bar-item"><span>Fastly</span><div class="bar"><div class="fill" style="width:3%"></div></div><span>3 (3%)</span></div><div class="bar-item"><span>Azure WAF</span><div class="bar"><div class="fill" style="width:2%"></div></div><span>2 (2%)</span></div><div class="bar-item"><span>PerimeterX/HUMAN</span><div class="bar"><div class="fill" style="width:1%"></div></div><span>1 (1%)</span></div><div class="bar-item"><span>DataDome</span><div class="bar"><div class="fill" style="width:1%"></div></div><span>1 (1%)</span></div>
+    </div>
+    <div class="chart">
+      <h3>CAPTCHA 分布</h3>
+      <div class="bar-item"><span>Generic CAPTCHA</span><div class="bar"><div class="fill" style="width:5%"></div></div><span>5 (5%)</span></div><div class="bar-item"><span>reCAPTCHA</span><div class="bar"><div class="fill" style="width:2%"></div></div><span>2 (2%)</span></div><div class="bar-item"><span>Cloudflare Turnstile</span><div class="bar"><div class="fill" style="width:1%"></div></div><span>1 (1%)</span></div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>域名</th><th>兼容性</th><th>HTTP</th>
+        <th>WAF</th><th>CAPTCHA</th><th>Frame限制</th>
+        <th>延迟</th><th>标题</th><th>建议</th>
+      </tr>
+    </thead>
+    <tbody>
+      
+        <tr class="compat-partial">
+          <td>1</td>
+          <td><a href="https://google.com" target="_blank">google.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>258ms</td>
+          <td>301 Moved</td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>2</td>
+          <td><a href="https://youtube.com" target="_blank">youtube.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>246ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>3</td>
+          <td><a href="https://facebook.com" target="_blank">facebook.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>222ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>4</td>
+          <td><a href="https://instagram.com" target="_blank">instagram.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>205ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>5</td>
+          <td><a href="https://x.com" target="_blank">x.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>621ms</td>
+          <td>X. It’s what’s happening / X</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>6</td>
+          <td><a href="https://wikipedia.org" target="_blank">wikipedia.org</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>445ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>7</td>
+          <td><a href="https://reddit.com" target="_blank">reddit.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>81ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>8</td>
+          <td><a href="https://amazon.com" target="_blank">amazon.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>775ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>9</td>
+          <td><a href="https://tiktok.com" target="_blank">tiktok.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>109ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>10</td>
+          <td><a href="https://netflix.com" target="_blank">netflix.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>719ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>11</td>
+          <td><a href="https://linkedin.com" target="_blank">linkedin.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>712ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>12</td>
+          <td><a href="https://bing.com" target="_blank">bing.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>177ms</td>
+          <td>Object moved</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-no">
+          <td>13</td>
+          <td><a href="https://github.com" target="_blank">github.com</a> 🔴</td>
+          <td>❌ no</td>
+          <td>200</td>
+          <td>Azure WAF</td>
+          <td>Generic CAPTCHA</td>
+          <td>⚠️ 是</td>
+          <td>104ms</td>
+          <td>GitHub · Change is constant. GitHub keeps you ahead. · GitHu</td>
+          <td>同时检测到 WAF (Azure WAF) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>14</td>
+          <td><a href="https://microsoft.com" target="_blank">microsoft.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Azure WAF</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>162ms</td>
+          <td></td>
+          <td>检测到 WAF: Azure WAF — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>15</td>
+          <td><a href="https://spotify.com" target="_blank">spotify.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>168ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>16</td>
+          <td><a href="https://twitch.tv" target="_blank">twitch.tv</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>61ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>17</td>
+          <td><a href="https://pinterest.com" target="_blank">pinterest.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>308</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>51ms</td>
+          <td>Permanent Redirect</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>18</td>
+          <td><a href="https://discord.com" target="_blank">discord.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Cloudflare, AWS CloudFront</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>82ms</td>
+          <td>Discord - Group Chat That’s All Fun &amp; Games</td>
+          <td>检测到 WAF: Cloudflare, AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>19</td>
+          <td><a href="https://whatsapp.com" target="_blank">whatsapp.com</a></td>
+          <td>❓ unknown</td>
+          <td>302</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>38ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>20</td>
+          <td><a href="https://chatgpt.com" target="_blank">chatgpt.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>403</td>
+          <td>Cloudflare, PerimeterX/HUMAN</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>95ms</td>
+          <td></td>
+          <td>HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP; 检测到 WAF: Cloudflare, PerimeterX/HUMAN — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>21</td>
+          <td><a href="https://ebay.com" target="_blank">ebay.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>298ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>22</td>
+          <td><a href="https://paypal.com" target="_blank">paypal.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>60ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>23</td>
+          <td><a href="https://stackoverflow.com" target="_blank">stackoverflow.com</a></td>
+          <td>⚠️ partial</td>
+          <td>403</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>57ms</td>
+          <td>Just a moment...</td>
+          <td>HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP; 检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>24</td>
+          <td><a href="https://bbc.com" target="_blank">bbc.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Fastly, Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>45ms</td>
+          <td></td>
+          <td>检测到 WAF: Fastly, Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>25</td>
+          <td><a href="https://nytimes.com" target="_blank">nytimes.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Fastly, DataDome, Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>38ms</td>
+          <td></td>
+          <td>检测到 WAF: Fastly, DataDome, Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>26</td>
+          <td><a href="https://cnn.com" target="_blank">cnn.com</a></td>
+          <td>⚠️ partial</td>
+          <td>403</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>38ms</td>
+          <td></td>
+          <td>HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP; 检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>27</td>
+          <td><a href="https://wsj.com" target="_blank">wsj.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>54ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>28</td>
+          <td><a href="https://bloomberg.com" target="_blank">bloomberg.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>483ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>29</td>
+          <td><a href="https://booking.com" target="_blank">booking.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>1185ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>30</td>
+          <td><a href="https://airbnb.com" target="_blank">airbnb.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>873ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>31</td>
+          <td><a href="https://coinbase.com" target="_blank">coinbase.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>302</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>256ms</td>
+          <td></td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>32</td>
+          <td><a href="https://stripe.com" target="_blank">stripe.com</a></td>
+          <td>⚠️ partial</td>
+          <td>307</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>542ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>33</td>
+          <td><a href="https://shopify.com" target="_blank">shopify.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>37ms</td>
+          <td>301 Moved Permanently</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>34</td>
+          <td><a href="https://vimeo.com" target="_blank">vimeo.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Cloudflare, Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>445ms</td>
+          <td>Vimeo - All-in-One Video Platform</td>
+          <td>检测到 WAF: Cloudflare, Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>35</td>
+          <td><a href="https://bilibili.com" target="_blank">bilibili.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>950ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>36</td>
+          <td><a href="https://baidu.com" target="_blank">baidu.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>1776ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>37</td>
+          <td><a href="https://medium.com" target="_blank">medium.com</a></td>
+          <td>⚠️ partial</td>
+          <td>403</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>46ms</td>
+          <td>Just a moment...</td>
+          <td>HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP; 检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-no">
+          <td>38</td>
+          <td><a href="https://glassdoor.com" target="_blank">glassdoor.com</a> 🔴</td>
+          <td>❌ no</td>
+          <td>403</td>
+          <td>Cloudflare</td>
+          <td>Generic CAPTCHA</td>
+          <td>⚠️ 是</td>
+          <td>63ms</td>
+          <td>Security | Glassdoor</td>
+          <td>HTTP 403 — 访问被拒绝，可能被 WAF 拦截或需要特定 IP; 同时检测到 WAF (Cloudflare) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>39</td>
+          <td><a href="https://webmd.com" target="_blank">webmd.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>886ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>40</td>
+          <td><a href="https://mayoclinic.org" target="_blank">mayoclinic.org</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>1105ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>41</td>
+          <td><a href="https://zillow.com" target="_blank">zillow.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>567ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>42</td>
+          <td><a href="https://monster.com" target="_blank">monster.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>1191ms</td>
+          <td>Document Moved</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>43</td>
+          <td><a href="https://wayfair.com" target="_blank">wayfair.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Fastly, Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>135ms</td>
+          <td></td>
+          <td>检测到 WAF: Fastly, Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>44</td>
+          <td><a href="https://temu.com" target="_blank">temu.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>714ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>45</td>
+          <td><a href="https://shein.com" target="_blank">shein.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>559ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>46</td>
+          <td><a href="https://steampowered.com" target="_blank">steampowered.com</a> 🔴</td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>201ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>47</td>
+          <td><a href="https://canva.com" target="_blank">canva.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>71ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>48</td>
+          <td><a href="https://notion.so" target="_blank">notion.so</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>42ms</td>
+          <td>301 Moved Permanently</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>49</td>
+          <td><a href="https://duckduckgo.com" target="_blank">duckduckgo.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>83ms</td>
+          <td>DuckDuckGo - Protection. Privacy. Peace of mind.</td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>50</td>
+          <td><a href="https://cloudflare.com" target="_blank">cloudflare.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>107ms</td>
+          <td>301 Moved Permanently</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>51</td>
+          <td><a href="https://etsy.com" target="_blank">etsy.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>39ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>52</td>
+          <td><a href="https://target.com" target="_blank">target.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>45ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>53</td>
+          <td><a href="https://walmart.com" target="_blank">walmart.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>58ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>54</td>
+          <td><a href="https://homedepot.com" target="_blank">homedepot.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>214ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>55</td>
+          <td><a href="https://bestbuy.com" target="_blank">bestbuy.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>241ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>56</td>
+          <td><a href="https://costco.com" target="_blank">costco.com</a></td>
+          <td>⚠️ partial</td>
+          <td>302</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>48ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>57</td>
+          <td><a href="https://dropbox.com" target="_blank">dropbox.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>317ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>58</td>
+          <td><a href="https://figma.com" target="_blank">figma.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>473ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>59</td>
+          <td><a href="https://slack.com" target="_blank">slack.com</a></td>
+          <td>⚠️ partial</td>
+          <td>302</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>263ms</td>
+          <td></td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>60</td>
+          <td><a href="https://zoom.us" target="_blank">zoom.us</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>63ms</td>
+          <td>301 Moved Permanently</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>61</td>
+          <td><a href="https://dailymotion.com" target="_blank">dailymotion.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>1397ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-no">
+          <td>62</td>
+          <td><a href="https://soundcloud.com" target="_blank">soundcloud.com</a></td>
+          <td>❌ no</td>
+          <td>200</td>
+          <td>AWS CloudFront</td>
+          <td>Generic CAPTCHA</td>
+          <td>⚠️ 是</td>
+          <td>870ms</td>
+          <td>Stream and listen to music online for free with SoundCloud</td>
+          <td>同时检测到 WAF (AWS CloudFront) 和 CAPTCHA (Generic CAPTCHA)，代理内几乎无法使用</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>63</td>
+          <td><a href="https://theguardian.com" target="_blank">theguardian.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>58ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>64</td>
+          <td><a href="https://reuters.com" target="_blank">reuters.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>832ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>65</td>
+          <td><a href="https://washingtonpost.com" target="_blank">washingtonpost.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>55ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>66</td>
+          <td><a href="https://npr.org" target="_blank">npr.org</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>53ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-no">
+          <td>67</td>
+          <td><a href="https://apnews.com" target="_blank">apnews.com</a></td>
+          <td>❌ no</td>
+          <td>200</td>
+          <td>Cloudflare</td>
+          <td>reCAPTCHA, Generic CAPTCHA</td>
+          <td>⚠️ 是</td>
+          <td>146ms</td>
+          <td>Associated Press News: Breaking News, Latest Headlines and V</td>
+          <td>同时检测到 WAF (Cloudflare) 和 CAPTCHA (reCAPTCHA, Generic CAPTCHA)，代理内几乎无法使用</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>68</td>
+          <td><a href="https://economist.com" target="_blank">economist.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>57ms</td>
+          <td>301 Moved Permanently</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>69</td>
+          <td><a href="https://forbes.com" target="_blank">forbes.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>75ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>70</td>
+          <td><a href="https://businessinsider.com" target="_blank">businessinsider.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>124ms</td>
+          <td>Sorry!</td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>71</td>
+          <td><a href="https://axios.com" target="_blank">axios.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>107ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>72</td>
+          <td><a href="https://theatlantic.com" target="_blank">theatlantic.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>95ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>73</td>
+          <td><a href="https://newyorker.com" target="_blank">newyorker.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>324ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>74</td>
+          <td><a href="https://vox.com" target="_blank">vox.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>48ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>75</td>
+          <td><a href="https://vice.com" target="_blank">vice.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>43ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>76</td>
+          <td><a href="https://wired.com" target="_blank">wired.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>339ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>77</td>
+          <td><a href="https://theverge.com" target="_blank">theverge.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>44ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>78</td>
+          <td><a href="https://arstechnica.com" target="_blank">arstechnica.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>—</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>1671ms</td>
+          <td>Ars Technica - Serving the Technologist since 1998. News, re</td>
+          <td>目标站点禁止 iframe 嵌入，代理传输层会自动剥离该限制</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>79</td>
+          <td><a href="https://techcrunch.com" target="_blank">techcrunch.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>—</td>
+          <td>Cloudflare Turnstile</td>
+          <td>⚠️ 是</td>
+          <td>88ms</td>
+          <td>TechCrunch | Startup and Technology News</td>
+          <td>检测到 CAPTCHA: Cloudflare Turnstile — 验证码需要用户交互</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>80</td>
+          <td><a href="https://gizmodo.com" target="_blank">gizmodo.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>1098ms</td>
+          <td>Gizmodo | The Future Is Here</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>81</td>
+          <td><a href="https://mashable.com" target="_blank">mashable.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Cloudflare</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>87ms</td>
+          <td>Mashable</td>
+          <td>检测到 WAF: Cloudflare — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-no">
+          <td>82</td>
+          <td><a href="https://lifehacker.com" target="_blank">lifehacker.com</a></td>
+          <td>❌ no</td>
+          <td>200</td>
+          <td>Cloudflare</td>
+          <td>reCAPTCHA, Generic CAPTCHA</td>
+          <td>✅ 否</td>
+          <td>137ms</td>
+          <td>Lifehacker | Do everything better</td>
+          <td>同时检测到 WAF (Cloudflare) 和 CAPTCHA (reCAPTCHA, Generic CAPTCHA)，代理内几乎无法使用</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>83</td>
+          <td><a href="https://cnet.com" target="_blank">cnet.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>489ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>84</td>
+          <td><a href="https://zdnet.com" target="_blank">zdnet.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>483ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>85</td>
+          <td><a href="https://engadget.com" target="_blank">engadget.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>56ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>86</td>
+          <td><a href="https://buzzfeed.com" target="_blank">buzzfeed.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>56ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>87</td>
+          <td><a href="https://huffpost.com" target="_blank">huffpost.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>50ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>88</td>
+          <td><a href="https://time.com" target="_blank">time.com</a></td>
+          <td>⚠️ partial</td>
+          <td>200</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>328ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>89</td>
+          <td><a href="https://newsweek.com" target="_blank">newsweek.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>667ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>90</td>
+          <td><a href="https://usatoday.com" target="_blank">usatoday.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>256ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>91</td>
+          <td><a href="https://latimes.com" target="_blank">latimes.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>663ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>92</td>
+          <td><a href="https://sfgate.com" target="_blank">sfgate.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>911ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>93</td>
+          <td><a href="https://nfl.com" target="_blank">nfl.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Varnish</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>63ms</td>
+          <td></td>
+          <td>检测到 WAF: Varnish — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>94</td>
+          <td><a href="https://nba.com" target="_blank">nba.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>53ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>95</td>
+          <td><a href="https://espn.com" target="_blank">espn.com</a> 🔴</td>
+          <td>⚠️ partial</td>
+          <td>202</td>
+          <td>AWS CloudFront</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>52ms</td>
+          <td></td>
+          <td>检测到 WAF: AWS CloudFront — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>96</td>
+          <td><a href="https://mlb.com" target="_blank">mlb.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>75ms</td>
+          <td></td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>97</td>
+          <td><a href="https://fifa.com" target="_blank">fifa.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>91ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>98</td>
+          <td><a href="https://imdb.com" target="_blank">imdb.com</a></td>
+          <td>❓ unknown</td>
+          <td>302</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>718ms</td>
+          <td>302 Found</td>
+          <td>—</td>
+        </tr>
+
+        <tr class="compat-partial">
+          <td>99</td>
+          <td><a href="https://rottentomatoes.com" target="_blank">rottentomatoes.com</a></td>
+          <td>⚠️ partial</td>
+          <td>301</td>
+          <td>Akamai</td>
+          <td>—</td>
+          <td>⚠️ 是</td>
+          <td>74ms</td>
+          <td></td>
+          <td>检测到 WAF: Akamai — 部分功能可能受限</td>
+        </tr>
+
+        <tr class="compat-unknown">
+          <td>100</td>
+          <td><a href="https://goodreads.com" target="_blank">goodreads.com</a></td>
+          <td>❓ unknown</td>
+          <td>301</td>
+          <td>—</td>
+          <td>—</td>
+          <td>✅ 否</td>
+          <td>739ms</td>
+          <td>301 Moved Permanently</td>
+          <td>—</td>
+        </tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>

@@ -694,7 +694,6 @@ describe("Scramjet transport compatibility helpers", () => {
       ["digest", "sha-256=abc"],
       ["etag", "\"abc\""],
       ["last-modified", "Sat, 20 Jun 2026 12:00:00 GMT"],
-      ["permissions-policy", "geolocation=()"],
       ["content-range", "bytes 0-99/200"],
       ["location", "https://example.com/next"],
       ["set-cookie", "sid=abc; Path=/"]
@@ -772,7 +771,47 @@ describe("Scramjet transport compatibility helpers", () => {
     expect(lowerResponseHeaders).not.toContain("content-security-policy");
   });
 
-  it("stubs X Cloudflare challenge platform scripts before JS rewriting", async () => {
+  it("stubs Cloudflare challenge platform scripts before JS rewriting", async () => {
+    let calls = 0;
+
+    class ChallengePlatformBareClient {
+      request() {
+        calls += 1;
+        throw new Error("challenge platform script should not hit Bare");
+      }
+
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      ChallengePlatformBareClient as never,
+      new URL("https://bare.test/")
+    );
+
+    const response = await transport.request(
+      new URL(
+        "https://chatgpt.com/cdn-cgi/challenge-platform/scripts/jsd/main.js?$io=null"
+      ),
+      "GET",
+      null,
+      [["Sec-Fetch-Dest", "script"]],
+      undefined
+    );
+
+    expect(calls).toBe(0);
+    expect(response).toMatchObject({
+      status: 200,
+      statusText: "OK",
+    });
+    expect(response.headers).toContainEqual([
+      "x-content-flag-compat",
+      "cloudflare-challenge-platform-stub"
+    ]);
+  });
+
+  it("calls back onload when stubbing Cloudflare challenge platform script", async () => {
     let calls = 0;
 
     class ChallengePlatformBareClient {
@@ -808,7 +847,7 @@ describe("Scramjet transport compatibility helpers", () => {
       body: expect.stringContaining("jsdOnload")
     });
     expect(response.headers).toContainEqual([
-      "x-neuvillette-compat",
+      "x-content-flag-compat",
       "cloudflare-challenge-platform-stub"
     ]);
   });
@@ -1129,5 +1168,294 @@ describe("Scramjet transport compatibility helpers", () => {
       status: 204,
       body: ""
     });
+  });
+});
+
+// ============ 弱网重试 + 请求对冲测试 ============
+
+describe("network retry and request hedging", () => {
+  /** 构建一个标准文档请求头，触发对冲逻辑 */
+  const documentHeaders = () => [
+    ["Accept", "text/html,application/xhtml+xml"],
+    ["Sec-Fetch-Dest", "document"],
+  ] as Array<[string, string]>;
+
+  /** 构建一个子资源请求头（不应触发对冲） */
+  const subresourceHeaders = () => [
+    ["Accept", "image/avif,image/webp,*/*"],
+    ["Sec-Fetch-Dest", "image"],
+  ] as Array<[string, string]>;
+
+  it("hedges document requests by sending two concurrent connections", async () => {
+    let callCount = 0;
+    let firstCallResolve!: (value: {
+      status: number; statusText: string; headers: Record<string, string>; body: string;
+    }) => void;
+
+    class HedgingClient {
+      request() {
+        callCount += 1;
+        // 返回一个永远不 resolve 的 promise，让对冲请求有机会发出
+        return new Promise((resolve) => {
+          if (callCount === 1) {
+            firstCallResolve = resolve;
+          } else {
+            // 第二个请求（对冲）立即返回
+            resolve({
+              status: 200,
+              statusText: "OK",
+              headers: { "content-type": "text/html; charset=utf-8" },
+              body: "<main>hedged</main>",
+            });
+          }
+        });
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      HedgingClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const responsePromise = transport.request(
+      new URL("https://example.com/"),
+      "GET",
+      null,
+      documentHeaders(),
+      undefined,
+    );
+
+    // 等待对冲请求发出并完成（400ms hedge delay + 微任务）
+    await new Promise((r) => setTimeout(r, 450));
+
+    const response = await responsePromise;
+
+    expect(callCount).toBe(2);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain("hedged");
+  });
+
+  it("does not fire hedge when primary responds quickly", async () => {
+    let callCount = 0;
+
+    class FastClient {
+      request() {
+        callCount += 1;
+        return Promise.resolve({
+          status: 200,
+          statusText: "OK",
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: "<main>fast</main>",
+        });
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      FastClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const response = await transport.request(
+      new URL("https://example.com/"),
+      "GET",
+      null,
+      documentHeaders(),
+      undefined,
+    );
+
+    // 首请求同步完成 → 对冲请求不会发出
+    expect(callCount).toBe(1);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain("fast");
+  });
+
+  it("falls back to hedge when primary fails with network error", async () => {
+    let callCount = 0;
+
+    class PrimaryFlakyClient {
+      request() {
+        callCount += 1;
+        if (callCount === 1) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return Promise.resolve({
+          status: 200,
+          statusText: "OK",
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: "<main>recovered via hedge</main>",
+        });
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      PrimaryFlakyClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const response = await transport.request(
+      new URL("https://example.com/"),
+      "GET",
+      null,
+      documentHeaders(),
+      undefined,
+    );
+
+    // 主请求失败 → 对冲请求成功
+    expect(callCount).toBeGreaterThanOrEqual(2);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain("recovered via hedge");
+  });
+
+  it("does not hedge subresource requests", async () => {
+    let callCount = 0;
+
+    class CountingClient {
+      request() {
+        callCount += 1;
+        return Promise.resolve({
+          status: 200,
+          statusText: "OK",
+          headers: { "content-type": "image/png" },
+          body: "",
+        });
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      CountingClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    // 等待足够长时间确保对冲不会触发
+    const responsePromise = transport.request(
+      new URL("https://cdn.example.com/logo.png"),
+      "GET",
+      null,
+      subresourceHeaders(),
+      undefined,
+    );
+
+    await new Promise((r) => setTimeout(r, 450));
+    const response = await responsePromise;
+
+    // 子资源请求：不应对冲，只发 1 个请求
+    expect(callCount).toBe(1);
+    expect(response.status).toBe(200);
+  });
+
+  it("retries with single requests after both hedge and primary fail", async () => {
+    let callCount = 0;
+
+    class AllFlakyClient {
+      request() {
+        callCount += 1;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      AllFlakyClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const response = await transport.request(
+      new URL("https://example.com/"),
+      "GET",
+      null,
+      documentHeaders(),
+      undefined,
+    );
+
+    // 首轮对冲（2 次调用都失败）+ 3 次重试（各 1 次调用）= 5 次
+    // 实际行为：首轮 2 次（primary + hedge），后续每轮重试 1 次
+    // 所有都失败 → 返回错误响应
+    expect(callCount).toBeGreaterThanOrEqual(2);
+    // 最终返回的是错误页面
+    expect(response.status).toBe(502);
+  });
+
+  it("does not retry non-idempotent methods like POST", async () => {
+    let callCount = 0;
+
+    class PostClient {
+      request() {
+        callCount += 1;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      PostClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const response = await transport.request(
+      new URL("https://api.example.com/submit"),
+      "POST",
+      "data",
+      [["Accept", "application/json"]],
+      undefined,
+    );
+
+    // POST 不重试也不对冲，直接返回错误
+    expect(callCount).toBe(1);
+    expect(response.status).toBe(502);
+  });
+
+  it("stops retrying when signal is already aborted", async () => {
+    let callCount = 0;
+
+    class AbortAwareFlakyClient {
+      request(_remote: unknown, _method: unknown, _body: unknown, _headers: unknown, signal: AbortSignal | undefined) {
+        callCount += 1;
+        // 模拟 signal 已取消时抛出的 AbortError
+        if (signal?.aborted) {
+          return Promise.reject(new DOMException("The operation was aborted", "AbortError"));
+        }
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      connect(): never {
+        throw new Error("unused");
+      }
+    }
+
+    const transport = new BareSessionTransport(
+      AbortAwareFlakyClient as never,
+      new URL("https://bare.test/"),
+    );
+
+    const controller = new AbortController();
+    controller.abort();
+
+    const response = await transport.request(
+      new URL("https://example.com/"),
+      "GET",
+      null,
+      documentHeaders(),
+      controller.signal,
+    );
+
+    // signal 已取消 → 首轮失败后不重试，返回 204 no content
+    expect(response.status).toBe(204);
+    // 对冲仍在首轮内发出（2 次调用），但不影响结果
+    expect(callCount).toBeLessThanOrEqual(2);
   });
 });

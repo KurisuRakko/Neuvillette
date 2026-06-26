@@ -133,16 +133,37 @@ describe("ui preferences", () => {
   });
 
   it("clamps floating control position into the viewport", () => {
+    // defaults: width 148, height 44, margin 12
     expect(
       clampFloatingControlPosition(
         { x: -100, y: 999 },
         { width: 320, height: 220 }
       )
-    ).toEqual({ x: 12, y: 160 });
+    ).toEqual({ x: 12, y: 164 });
 
     expect(defaultFloatingControlPosition({ width: 320, height: 220 })).toEqual({
-      x: 260,
-      y: 12
+      x: 160,
+      y: 64
     });
+  });
+
+  it("accepts a legacy number controlSize", () => {
+    expect(
+      clampFloatingControlPosition(
+        { x: -100, y: 999 },
+        { width: 320, height: 220 },
+        48
+      )
+    ).toEqual({ x: 12, y: 160 });
+  });
+
+  it("accepts an explicit FloatingControlSize", () => {
+    expect(
+      clampFloatingControlPosition(
+        { x: 50, y: 50 },
+        { width: 320, height: 220 },
+        { width: 100, height: 40 }
+      )
+    ).toEqual({ x: 50, y: 50 });
   });
 });

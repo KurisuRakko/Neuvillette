@@ -41,6 +41,18 @@
   animation: rakko-wallpaper-in 1200ms ease both;
 }
 
+/* 起始页整体离场 */
+.rakko-search-home.closing {
+  pointer-events: none;
+}
+.rakko-search-home.closing .rakko-starter-panel {
+  animation: rakko-main-out 240ms var(--motion-smooth) both;
+  pointer-events: none;
+}
+.rakko-search-home.closing .rakko-search-wallpaper {
+  animation: rakko-wallpaper-out 280ms var(--motion-smooth) both;
+}
+
 .rakko-search-shade {
   z-index: -2;
   background:
@@ -55,6 +67,9 @@
   border-radius: inherit;
   background: rgba(255, 255, 255, 0.06);
   pointer-events: none;
+  transition:
+    background-color 220ms ease,
+    opacity 220ms ease;
 }
 
 .rakko-intro-card {
@@ -138,6 +153,7 @@
 
 .rakko-title-button:hover {
   opacity: 0.82;
+  transform: translateY(-2px);
 }
 
 .rakko-title-button:active {
@@ -197,13 +213,15 @@
   transition:
     border-color 180ms ease,
     background-color 180ms ease,
-    box-shadow 180ms ease;
+    box-shadow 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .rakko-search-form:focus-within {
   border-color: rgba(255, 255, 255, 0.22);
   background: #151515;
   box-shadow: 0 22px 64px rgba(0, 0, 0, 0.46);
+  transform: translateY(-2px) scale(1.006);
 }
 
 .rakko-search-form.has-wallpaper {
@@ -272,6 +290,7 @@
 .rakko-search-submit:hover:not(:disabled) {
   color: white;
   background: rgba(255, 255, 255, 0.1);
+  transform: translateX(1px);
 }
 
 .rakko-search-submit:active:not(:disabled) {
@@ -317,6 +336,7 @@
     border-color 160ms ease,
     background-color 160ms ease,
     color 160ms ease,
+    box-shadow 180ms ease,
     transform 160ms ease;
 }
 
@@ -328,6 +348,7 @@
   flex: 0 0 auto;
   border-radius: 4px;
   object-fit: contain;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .rakko-quick-link span:last-child {
@@ -346,6 +367,12 @@
   border-color: rgba(255, 255, 255, 0.22);
   color: white;
   background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  transform: translateY(-2px);
+}
+
+.rakko-quick-link:hover:not(:disabled) .rakko-quick-link-icon {
+  transform: scale(1.08);
 }
 
 .rakko-quick-link.has-wallpaper:hover:not(:disabled) .rakko-glass-fill {
@@ -376,6 +403,7 @@
   background: #111;
   box-shadow: 0 26px 80px rgba(0, 0, 0, 0.48);
   animation: rakko-stage-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top center;
 }
 
 .rakko-theme-panel.has-wallpaper {
@@ -475,7 +503,8 @@
   line-height: 22px;
   transition:
     border-color 160ms ease,
-    background-color 160ms ease;
+    background-color 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .rakko-theme-control input[type="text"]::placeholder {
@@ -485,6 +514,7 @@
 .rakko-theme-control input[type="text"]:focus {
   border-color: rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
 }
 
 .rakko-theme-control input[type="range"] {
@@ -505,6 +535,7 @@
   appearance: none;
   background: white;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+  transition: transform 160ms ease;
 }
 
 .rakko-theme-control input[type="range"]::-moz-range-thumb {
@@ -514,6 +545,15 @@
   border-radius: 999px;
   background: white;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+  transition: transform 160ms ease;
+}
+
+.rakko-theme-control input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.rakko-theme-control input[type="range"]:hover::-moz-range-thumb {
+  transform: scale(1.12);
 }
 
 .rakko-theme-actions {
@@ -578,6 +618,24 @@
   }
 }
 
+@keyframes rakko-intro-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(15px);
+  }
+}
+
+.rakko-intro-card.closing {
+  animation: rakko-intro-out 240ms var(--motion-smooth) both;
+}
+
 @keyframes rakko-main-in {
   from {
     opacity: 0;
@@ -590,6 +648,25 @@
     filter: blur(0);
     transform: translateY(0);
   }
+}
+
+@keyframes rakko-main-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(15px);
+  }
+}
+
+.rakko-starter-panel.closing {
+  animation: rakko-main-out 240ms var(--motion-smooth) both;
+  pointer-events: none;
 }
 
 @keyframes rakko-stage-in {
@@ -606,6 +683,28 @@
   }
 }
 
+@keyframes rakko-stage-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(18px);
+  }
+}
+
+/* 搜索表单、快捷入口、主题面板共用离场 */
+.rakko-search-form.closing,
+.rakko-quick-links.closing,
+.rakko-theme-panel.closing {
+  animation: rakko-stage-out 200ms var(--motion-smooth) both;
+  pointer-events: none;
+}
+
 @keyframes rakko-wallpaper-in {
   from {
     opacity: 0;
@@ -614,6 +713,21 @@
   to {
     opacity: 1;
   }
+}
+
+@keyframes rakko-wallpaper-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+.rakko-search-wallpaper.closing {
+  animation: rakko-wallpaper-out 280ms var(--motion-smooth) both;
+  pointer-events: none;
 }
 
 @media (max-width: 720px) {

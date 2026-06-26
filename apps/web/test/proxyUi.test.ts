@@ -29,7 +29,35 @@ describe("proxy UI helpers", () => {
       true
     );
     expect(isLimitedCompatibilityUrl("https://www.recaptcha.net/")).toBe(true);
-    expect(isLimitedCompatibilityUrl("https://duckduckgo.com/")).toBe(false);
+  });
+
+  it("detects social media and commerce as high-risk limited targets", () => {
+    expect(isLimitedCompatibilityUrl("https://x.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://twitter.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://www.instagram.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://www.facebook.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://www.tiktok.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://www.amazon.com/")).toBe(true);
+  });
+
+  it("does not flag low-risk popular sites as limited compatibility", () => {
+    expect(isLimitedCompatibilityUrl("https://github.com/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://wikipedia.org/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://developer.mozilla.org/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://stackoverflow.com/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://www.npmjs.com/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://claude.ai/")).toBe(false);
+    // chatgpt.com is now known high-risk (Cloudflare WAF), tested above
+    expect(isLimitedCompatibilityUrl("https://developer.mozilla.org/")).toBe(false);
+  });
+
+  it("flags full DuckDuckGo as limited but excludes the proxy default Lite page", () => {
+    // 完整版 DuckDuckGo 有严格 JS bot 检测
+    expect(isLimitedCompatibilityUrl("https://duckduckgo.com/")).toBe(true);
+    expect(isLimitedCompatibilityUrl("https://www.duckduckgo.com/")).toBe(true);
+    // DuckDuckGo Lite 是代理默认首页，不应标记为受限
+    expect(isLimitedCompatibilityUrl("https://lite.duckduckgo.com/lite/")).toBe(false);
+    expect(isLimitedCompatibilityUrl("https://lite.duckduckgo.com/lite/?q=test")).toBe(false);
   });
 
   it("detects the full DuckDuckGo app separately from DuckDuckGo Lite", () => {

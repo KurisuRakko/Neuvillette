@@ -1,28 +1,79 @@
-import { getAllProfileHosts } from "./siteProfiles";
-
 /**
- * 受限兼容站点列表，由 siteProfiles 中的配置自动生成，
- * 并追加非 profile 管理但已知受限的大型站点。
+ * 受限兼容站点列表。
+ *
+ * 仅包含已知存在严格 bot 检测/验证码挑战的高风险站点。
+ * 注意：此列表不自动从 siteProfiles 派生——热门站点 profile
+ * 用于资源识别和诊断提示，不代表站点存在风控限制。
+ * 只在此列表中显式声明的域名才会触发 limited-compat UI 提醒。
  */
 const LIMITED_COMPAT_HOSTS = [
-	...getAllProfileHosts(),
-	// Google 家族服务（未独立建立 profile，但已知受限）
+	// Google 家族（搜索 + reCAPTCHA + CDN）
 	"google.com",
 	"gstatic.com",
+	"googleapis.com",
 	"googleusercontent.com",
 	"googletagmanager.com",
-	"googleapis.com",
 	"recaptcha.net",
 	"g.co",
-	// 以下为已知存在严格 bot 检测的大型站点，暂未建立独立 profile
+	// YouTube（Google 旗下，共用风控体系）
+	"youtube.com",
+	"youtu.be",
+	"googlevideo.com",
+	"ytimg.com",
+	"ggpht.com",
+	// X / Twitter
+	"twitter.com",
+	"x.com",
+	"twimg.com",
+	// Meta 家族
 	"facebook.com",
+	"fbcdn.net",
 	"instagram.com",
+	"cdninstagram.com",
+	// 字节跳动
 	"tiktok.com",
+	"tiktokcdn.com",
+	"byteoversea.com",
+	"ibytedtos.com",
+	// 电商
 	"amazon.com",
+	"media-amazon.com",
+	"ssl-images-amazon.com",
+	// 流媒体 / 未建立独立 profile 的高风险站点
 	"netflix.com",
 	"spotify.com",
+	// DuckDuckGo 完整版（JS 大量 bot 检测），Lite 版在 isLimitedCompatibilityUrl 中排除
+	"duckduckgo.com",
+	// 流媒体 / 未建立独立 profile 的高风险站点
+	"netflix.com",
+	"spotify.com",
+	// CDN / WAF 供应商（自身域也可能触发挑战）
 	"cloudflare.com",
 	"akamai.com",
+	// 新增：Neuvillette Analyzer 发现的高风险域名
+	"temu.com",
+	"shein.com",
+	"wayfair.com",
+	"coupang.com",
+	"rakuten.co.jp",
+	"binance.com",
+	"kraken.com",
+	"airbnb.com",
+	"booking.com",
+	"expedia.com",
+	"chatgpt.com",
+	"character.ai",
+	"perplexity.ai",
+	"wsj.com",
+	"glassdoor.com",
+	"monster.com",
+	"careerbuilder.com",
+	"zillow.com",
+	"webmd.com",
+	"mayoclinic.org",
+	"bestbuy.com",
+	"homedepot.com",
+	"costco.com",
 ];
 
 const GOOGLE_HOSTS = ["google.com", "googleusercontent.com", "gstatic.com"];
@@ -188,6 +239,37 @@ export function createDuckDuckGoSearchUrl(query: string): string {
   return url.href;
 }
 
+/** 根据用户设置的搜索引擎构造搜索 URL。 */
+export function createSearchUrl(query: string): string {
+  // 直接从 localStorage 读取，避免 React 状态线程传导
+  let searchEngine = "ddg-lite";
+  try {
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const raw = storage.getItem("neuvillette:advanced-compatibility");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && (parsed as Record<string, unknown>).searchEngine) {
+          searchEngine = String((parsed as Record<string, unknown>).searchEngine);
+        }
+      }
+    }
+  } catch {
+    // 无法读取设置时回退到默认搜索引擎
+  }
+
+  const trimmed = query.trim();
+  if (searchEngine === "google") {
+    const url = new URL("https://www.google.com/search");
+    url.searchParams.set("q", trimmed);
+    return url.href;
+  }
+  // 默认 DuckDuckGo Lite
+  const url = new URL(DEFAULT_PROXY_URL);
+  url.searchParams.set("q", trimmed);
+  return url.href;
+}
+
 export function canonicalizeDuckDuckGoUrl(url: string, baseUrl?: string): string {
   const parsed =
     parseHttpTargetUrl(url) || parseDuckDuckGoRelativeTargetUrl(url, baseUrl);
@@ -272,6 +354,18 @@ export function createShellUrlForTarget(target: string, search = ""): string {
   return `/?${params.toString()}`;
 }
 
+/** 仅同步地址栏启动参数，不触发页面跳转；刷新/热更新时就不会回到旧目标。 */
+export function replaceShellUrlTarget(targetUrl: string): void {
+  if (window.location.pathname !== "/") return;
+  if (getGoogleChallengeInfo(targetUrl).isChallenge) return;
+
+  const nextShellUrl = createShellUrlForTarget(targetUrl, window.location.search);
+  const currentShellUrl = `${window.location.pathname}${window.location.search}`;
+  if (nextShellUrl === currentShellUrl) return;
+
+  window.history.replaceState(null, "", nextShellUrl);
+}
+
 export function writePendingProxyTarget(target: string): void {
   const storage = safeSessionStorage();
   if (!storage) return;
@@ -314,7 +408,7 @@ export function normalizeAddressInput(input: string): string {
     return canonicalizeProxyTargetUrl(trimmed);
   }
 
-  return createDuckDuckGoSearchUrl(trimmed);
+  return createSearchUrl(trimmed);
 }
 
 export function isLimitedCompatibilityUrl(url: string): boolean {
@@ -322,6 +416,8 @@ export function isLimitedCompatibilityUrl(url: string): boolean {
   if (!parsed) return false;
 
   const host = parsed.hostname.toLowerCase();
+  // DuckDuckGo Lite 是代理默认首页，不应标记为受限兼容。
+  if (host === "lite.duckduckgo.com") return false;
   return LIMITED_COMPAT_HOSTS.some(
     (limitedHost) => host === limitedHost || host.endsWith(`.${limitedHost}`)
   );
@@ -413,7 +509,7 @@ export function getCompatibilityWarningForResponse(
     cfMitigated.includes("challenge") ||
     (server.includes("cloudflare") && [403, 429, 503].includes(status))
   ) {
-    return "目标站点正在进行 Cloudflare/浏览器验证，代理内可能无法通过，可尝试直接打开";
+    return "目标站点正在进行 Cloudflare/浏览器验证，代理内无法保证完成验证，请直接打开目标站点";
   }
 
   // Akamai Bot Manager
@@ -421,7 +517,7 @@ export function getCompatibilityWarningForResponse(
     server.includes("akamai") &&
     [403, 429].includes(status)
   ) {
-    return "目标站点正在使用 Akamai 防护进行访问控制，代理内可能受限";
+    return "目标站点正在使用 Akamai 防护进行访问控制，代理内无法保证继续访问，请直接打开目标站点";
   }
 
   // Imperva/Incapsula
@@ -429,7 +525,7 @@ export function getCompatibilityWarningForResponse(
     server.includes("incapsula") ||
     /visid_incap_/i.test(setCookie)
   ) {
-    return "目标站点正在使用 Imperva/Incapsula 安全防护，代理内可能被拦截";
+    return "目标站点正在使用 Imperva/Incapsula 安全防护，代理内无法保证继续访问，请直接打开目标站点";
   }
 
   // DataDome
@@ -437,7 +533,7 @@ export function getCompatibilityWarningForResponse(
     server.includes("datadome") ||
     readHeader(headers, "x-datadome").length > 0
   ) {
-    return "目标站点正在使用 DataDome 反机器人防护，代理内可能被检测";
+    return "目标站点正在使用 DataDome 访问控制，代理内无法保证完成验证，请直接打开目标站点";
   }
 
   // PerimeterX / HUMAN Security
@@ -447,7 +543,7 @@ export function getCompatibilityWarningForResponse(
     readHeader(headers, "x-px").length > 0
   ) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 PerimeterX/HUMAN 反自动化防护，代理内可能受限";
+      return "目标站点正在使用 PerimeterX/HUMAN 访问控制，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
@@ -457,7 +553,7 @@ export function getCompatibilityWarningForResponse(
     readHeader(headers, "x-shape").length > 0
   ) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 Shape/F5 安全防护，代理内可能被拦截";
+      return "目标站点正在使用 Shape/F5 安全防护，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
@@ -466,11 +562,11 @@ export function getCompatibilityWarningForResponse(
     server.includes("varnish") &&
     [403, 429].includes(status)
   ) {
-    return "目标站点正在使用 Varnish 缓存层进行访问控制，代理内可能受限";
+    return "目标站点正在使用 Varnish 缓存层进行访问控制，代理内无法保证继续访问，请直接打开目标站点";
   }
 
   if (status === 429) {
-    return "目标站点正在限流或怀疑自动化访问，代理内可能暂时不可用";
+    return "目标站点正在限流或进行访问控制，代理内无法保证继续访问，请直接打开目标站点或稍后再试";
   }
 
   if (status === 401 || status === 403) {
@@ -491,14 +587,14 @@ export function getCompatibilityWarningForResponse(
     readHeader(headers, "x-amz-cf-id").length > 0
   ) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 AWS/CloudFront 防护，代理内可能受限";
+      return "目标站点正在使用 AWS/CloudFront 防护，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
   // Fastly WAF
   if (server.includes("fastly") || readHeader(headers, "x-served-by").includes("fastly")) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 Fastly 防护，代理内可能受限";
+      return "目标站点正在使用 Fastly 防护，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
@@ -509,7 +605,7 @@ export function getCompatibilityWarningForResponse(
     readHeader(headers, "x-sucuri-id").length > 0
   ) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 Sucuri 安全防护，代理内可能被拦截";
+      return "目标站点正在使用 Sucuri 安全防护，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
@@ -520,7 +616,7 @@ export function getCompatibilityWarningForResponse(
     readHeader(headers, "x-barracuda").length > 0
   ) {
     if ([403, 429].includes(status)) {
-      return "目标站点正在使用 Web 应用防火墙，代理内可能受限";
+      return "目标站点正在使用 Web 应用防火墙，代理内无法保证继续访问，请直接打开目标站点";
     }
   }
 
@@ -544,6 +640,22 @@ export function shouldSyncAddressFromFrame(
     !isAddressEditing &&
     !getGoogleChallengeInfo(frameUrl).isChallenge
   );
+}
+
+/**
+ * 判断 URL 是否为浏览器内部协议（about:/data:/blob: 等），
+ * 这类 URL 不应覆盖标签页保存的真实地址。
+ */
+export function isInternalBrowserUrl(url: string): boolean {
+  if (!url) return true;
+  const trimmed = url.trim();
+  if (trimmed === "about:blank") return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "about:" || parsed.protocol === "data:" || parsed.protocol === "blob:";
+  } catch {
+    return trimmed.startsWith("about:") || trimmed.startsWith("data:") || trimmed.startsWith("blob:");
+  }
 }
 
 export function getGoogleChallengeInfo(url: string): GoogleChallengeInfo {

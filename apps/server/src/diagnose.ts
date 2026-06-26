@@ -13,10 +13,13 @@
 import {
   diagnoseAo3Target,
   preflightProxyTarget,
-  type ProxyPreflightRisk,
   type ProxyResponseHeaderDiagnostics,
   type ProxyTargetDiagnostics
 } from "./proxyPreflight.js";
+import {
+  isChallengeOrAccessControlRisk,
+  type ProxyPreflightRisk
+} from "./proxyRiskClassifiers.js";
 import {
   formatProxyValidationError,
   isProxySecurityBlockedError,
@@ -53,8 +56,8 @@ export type DiagnoseResult =
 
 /**
  * 根据风险类型推荐用户动作。
- * 验证码/风控类默认推荐 Rakko Connect+，网络错误推荐重试或 DuckDuckGo Lite。
- * media_limit 推荐 Rakko Connect+（DRM/区域限制可能需要真实浏览器环境）。
+ * 验证码/风控类建议直接打开目标站点，由用户在原站完成验证。
+ * media_limit 推荐 Rakko Connect+（更接近目标站原生播放环境）。
  * login_required 推荐 open_direct 或 retry（提示用户登录后刷新）。
  */
 function suggestAction(risks: ProxyPreflightRisk[]): CompatibilityAction | undefined {
@@ -66,18 +69,12 @@ function suggestAction(risks: ProxyPreflightRisk[]): CompatibilityAction | undef
     return undefined;
   }
 
-  // 验证码/风控类 → 建议 Rakko Connect+
-  if (
-    codes.has("cloudflare_challenge") ||
-    codes.has("akamai_bot_manager") ||
-    codes.has("imperva_incapsula") ||
-    codes.has("datadome_challenge") ||
-    codes.has("hcaptcha_challenge")
-  ) {
-    return "use_rakko_connect_plus";
+  // 验证码/风控/限流类不尝试代理内规避，直接交给目标站原始页面处理。
+  if (Array.from(codes).some((code) => isChallengeOrAccessControlRisk(code))) {
+    return "open_direct";
   }
 
-  // 媒体限制（DRM/区域限制）→ 建议 Rakko Connect+（真实浏览器环境可绕过部分限制）
+  // 媒体限制（DRM/区域限制）→ 建议更接近目标站原生播放环境的路径。
   if (codes.has("media_limit")) {
     return "use_rakko_connect_plus";
   }
@@ -100,13 +97,10 @@ function suggestAction(risks: ProxyPreflightRisk[]): CompatibilityAction | undef
   if (
     codes.has("preflight_failed") ||
     codes.has("upstream_error") ||
-    codes.has("cloudflare_ssl_handshake_failed")
+    codes.has("cloudflare_ssl_handshake_failed") ||
+    codes.has("timeout") ||
+    codes.has("dns_failure")
   ) {
-    return "retry";
-  }
-
-  // 限流 → 建议稍后重试
-  if (codes.has("rate_limited")) {
     return "retry";
   }
 
@@ -158,6 +152,7 @@ export async function diagnoseProxyTarget(
   } catch (error) {
     return {
       ok: false,
+      code: "dns_failure",
       error: formatProxyValidationError(error, url.hostname),
       stage: "dns"
     };

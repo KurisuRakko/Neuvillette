@@ -94,11 +94,13 @@ function writeStoredPreference(key: string, value: string): void {
 export function RakkoSearchHome({
   disabled,
   skipIntro = false,
+  closing = false,
   onBeforeNavigate,
   onSearch
 }: {
   disabled: boolean;
   skipIntro?: boolean;
+  closing?: boolean;
   onBeforeNavigate?: () => void;
   onSearch: (query: string) => Promise<void> | void;
 }) {
@@ -106,6 +108,7 @@ export function RakkoSearchHome({
   const [introPhase, setIntroPhase] = useState<IntroPhase>("greeting");
   const [greeting] = useState(currentGreeting);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stageClosing, setStageClosing] = useState(false);
   const [wallpaperUrl, setWallpaperUrl] = useState(readStoredWallpaper);
   const [pendingWallpaperUrl, setPendingWallpaperUrl] =
     useState(readStoredWallpaper);
@@ -113,7 +116,10 @@ export function RakkoSearchHome({
   const [pendingBlurIntensity, setPendingBlurIntensity] = useState(
     readStoredBlurIntensity
   );
+  const [exitClosing, setExitClosing] = useState(false);
+  const exitCloseTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const stageCloseTimerRef = useRef<number | null>(null);
 
   const hasWallpaper = Boolean(wallpaperUrl);
   const activeBlurIntensity = settingsOpen
@@ -148,6 +154,18 @@ export function RakkoSearchHome({
     writeStoredPreference(BLUR_STORAGE_KEY, String(blurIntensity));
   }, [blurIntensity]);
 
+  // 清理 stage 切换计时器与退出计时器
+  useEffect(() => {
+    return () => {
+      if (stageCloseTimerRef.current !== null) {
+        window.clearTimeout(stageCloseTimerRef.current);
+      }
+      if (exitCloseTimerRef.current !== null) {
+        window.clearTimeout(exitCloseTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (phase !== "main" || settingsOpen || disabled) return;
 
@@ -160,13 +178,44 @@ export function RakkoSearchHome({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (query.trim()) onBeforeNavigate?.();
-    await onSearch(query);
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    onBeforeNavigate?.();
+    // 先播放离场动画，再导航
+    if (!exitClosing) {
+      setExitClosing(true);
+      await new Promise<void>((resolve) => {
+        exitCloseTimerRef.current = window.setTimeout(() => {
+          exitCloseTimerRef.current = null;
+          resolve();
+        }, 240);
+      });
+    }
+    await onSearch(trimmed);
   }
 
   async function handleShortcutClick(url: string) {
     onBeforeNavigate?.();
+    if (!exitClosing) {
+      setExitClosing(true);
+      await new Promise<void>((resolve) => {
+        exitCloseTimerRef.current = window.setTimeout(() => {
+          exitCloseTimerRef.current = null;
+          resolve();
+        }, 240);
+      });
+    }
     await onSearch(url);
+  }
+
+  function animateStageSwitch(next: () => void) {
+    if (stageClosing) return;
+    setStageClosing(true);
+    stageCloseTimerRef.current = window.setTimeout(() => {
+      next();
+      setStageClosing(false);
+      stageCloseTimerRef.current = null;
+    }, 200);
   }
 
   function openSettings() {
@@ -177,11 +226,11 @@ export function RakkoSearchHome({
 
   function toggleSettings() {
     if (settingsOpen) {
-      setSettingsOpen(false);
+      animateStageSwitch(() => setSettingsOpen(false));
       return;
     }
 
-    openSettings();
+    animateStageSwitch(() => openSettings());
   }
 
   function handleClearTheme() {
@@ -194,7 +243,7 @@ export function RakkoSearchHome({
   function handleApplyTheme() {
     setWallpaperUrl(pendingWallpaperUrl.trim());
     setBlurIntensity(pendingBlurIntensity);
-    setSettingsOpen(false);
+    animateStageSwitch(() => setSettingsOpen(false));
   }
 
   function handlePendingBlurChange(value: string) {
@@ -206,9 +255,16 @@ export function RakkoSearchHome({
 
   const introText = phase === "greeting" ? greeting : "欢迎回来";
 
+  const effectiveClosing = closing || exitClosing;
+  const homeClass = [
+    "rakko-search-home",
+    skipIntro ? "instant" : "",
+    effectiveClosing ? "closing" : "",
+  ].filter(Boolean).join(" ");
+
   return (
     <section
-      className={skipIntro ? "rakko-search-home instant" : "rakko-search-home"}
+      className={homeClass}
       aria-labelledby={phase === "main" ? "rakko-starter-title" : undefined}
     >
       {hasWallpaper ? (
@@ -259,11 +315,10 @@ export function RakkoSearchHome({
             {!settingsOpen ? (
               <>
                 <form
-                  className={
-                    hasWallpaper
-                      ? "rakko-search-form has-wallpaper"
-                      : "rakko-search-form"
-                  }
+                  className={[
+                    hasWallpaper ? "rakko-search-form has-wallpaper" : "rakko-search-form",
+                    stageClosing && !settingsOpen ? "closing" : "",
+                  ].filter(Boolean).join(" ")}
                   onSubmit={handleSubmit}
                   aria-label={PRODUCT_NAME}
                 >
@@ -293,7 +348,7 @@ export function RakkoSearchHome({
                   </button>
                 </form>
 
-                <nav className="rakko-quick-links" aria-label="Quick links">
+                <nav className={`rakko-quick-links${stageClosing && !settingsOpen ? " closing" : ""}`} aria-label="Quick links">
                   {STARTER_SHORTCUTS.map((shortcut) => (
                     <button
                       className={
@@ -328,11 +383,10 @@ export function RakkoSearchHome({
               </>
             ) : (
               <section
-                className={
-                  hasWallpaper
-                    ? "rakko-theme-panel has-wallpaper"
-                    : "rakko-theme-panel"
-                }
+                className={[
+                  hasWallpaper ? "rakko-theme-panel has-wallpaper" : "rakko-theme-panel",
+                  stageClosing && settingsOpen ? "closing" : "",
+                ].filter(Boolean).join(" ")}
                 id="rakko-starter-settings"
                 aria-label="Starter page settings"
               >

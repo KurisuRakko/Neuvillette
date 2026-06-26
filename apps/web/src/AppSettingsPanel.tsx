@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   LogIn,
   LogOut,
@@ -14,6 +15,8 @@ import type { SessionResponse } from "./types";
 import type {
   AcceptLanguageMode,
   AdvancedCompatibilityPreferences,
+  RequestTimeoutMode,
+  SearchEngineMode,
   ServiceWorkerCompatibilityMode,
   ThemeMode
 } from "./uiPreferences";
@@ -28,6 +31,8 @@ type AppSettingsPanelProps = {
   themeMode: ThemeMode;
   toolbarCollapsed: boolean;
   advancedCompatibility: AdvancedCompatibilityPreferences;
+  /** 父组件通知面板正在离场，追加 .closing 类触发 CSS 离场动画 */
+  closing?: boolean;
   onClose: () => void;
   onLogin: () => void;
   onLogout: () => void;
@@ -84,6 +89,7 @@ export function AppSettingsPanel({
   themeMode,
   toolbarCollapsed,
   advancedCompatibility,
+  closing,
   onClose,
   onLogin,
   onLogout,
@@ -94,6 +100,43 @@ export function AppSettingsPanel({
   onResetFloatingControl,
   onAdvancedCompatibilityChange
 }: AppSettingsPanelProps) {
+  const [noticeClosing, setNoticeClosing] = useState(false);
+  const noticeCloseTimerRef = useRef<number | null>(null);
+  const prevNoticeRef = useRef(settingsNotice || message);
+
+  // 当 notice/message 从有值变为空时，播放离场动画
+  useEffect(() => {
+    const currentText = settingsNotice || message;
+    if (!currentText && prevNoticeRef.current && !noticeClosing) {
+      setNoticeClosing(true);
+      noticeCloseTimerRef.current = window.setTimeout(() => {
+        setNoticeClosing(false);
+        prevNoticeRef.current = "";
+        noticeCloseTimerRef.current = null;
+      }, 180);
+    }
+    // 新文本到来时更新缓存；若正在关闭中则取消关闭动画
+    if (currentText) {
+      prevNoticeRef.current = currentText;
+      if (noticeClosing) {
+        setNoticeClosing(false);
+        if (noticeCloseTimerRef.current !== null) {
+          window.clearTimeout(noticeCloseTimerRef.current);
+          noticeCloseTimerRef.current = null;
+        }
+      }
+    }
+  }, [settingsNotice, message, noticeClosing]);
+
+  // 清理计时器
+  useEffect(() => {
+    return () => {
+      if (noticeCloseTimerRef.current !== null) {
+        window.clearTimeout(noticeCloseTimerRef.current);
+      }
+    };
+  }, []);
+
   function updateCompatibility(
     patch: Partial<AdvancedCompatibilityPreferences>
   ) {
@@ -102,14 +145,14 @@ export function AppSettingsPanel({
 
   return (
     <div
-      className="settings-scrim"
+      className={`settings-scrim${closing ? " closing" : ""}`}
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <aside
-        className="settings-panel"
+        className={`settings-panel${closing ? " closing" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
@@ -185,6 +228,34 @@ export function AppSettingsPanel({
         </section>
 
         <section className="settings-section">
+          <h3>数据</h3>
+          <CompatibilityToggle
+            checked={advancedCompatibility.saveHistory}
+            label="保存历史记录"
+            description="记录访问过的页面地址以便快速回访"
+            onChange={(saveHistory) => updateCompatibility({ saveHistory })}
+          />
+          <label className="settings-select-row">
+            <span>
+              <strong>默认搜索引擎</strong>
+              <small>地址栏输入关键词时使用的搜索引擎</small>
+            </span>
+            <select
+              value={advancedCompatibility.searchEngine}
+              onChange={(event) =>
+                updateCompatibility({
+                  searchEngine:
+                    event.currentTarget.value as SearchEngineMode
+                })
+              }
+            >
+              <option value="ddg-lite">DuckDuckGo Lite</option>
+              <option value="google">Google</option>
+            </select>
+          </label>
+        </section>
+
+        <section className="settings-section">
           <h3>外观</h3>
           <div className="settings-row stacked">
             <span>主题</span>
@@ -224,6 +295,14 @@ export function AppSettingsPanel({
             description="iframe 优先占满窗口"
             onChange={onDefaultCollapsedChange}
           />
+          <CompatibilityToggle
+            checked={advancedCompatibility.reducedMotion}
+            label="减少动效"
+            description="降低动画时长和位移，提升性能和可访问性"
+            onChange={(reducedMotion) =>
+              updateCompatibility({ reducedMotion })
+            }
+          />
           <button
             className="settings-action"
             type="button"
@@ -249,7 +328,7 @@ export function AppSettingsPanel({
           <CompatibilityToggle
             checked={advancedCompatibility.fingerprintGuard}
             label="指纹防护"
-            description="可能提高隐私，但可能降低站点兼容性"
+            description="隐私选项，不用于验证码绕过，可能降低兼容性"
             onChange={(fingerprintGuard) =>
               updateCompatibility({ fingerprintGuard })
             }
@@ -314,14 +393,14 @@ export function AppSettingsPanel({
           />
           <CompatibilityToggle
             checked={advancedCompatibility.clientHints}
-            label="Client Hints 伪装"
-            description="补齐 Sec-CH-UA 等现代浏览器请求头"
+            label="Client Hints 补齐"
+            description="按当前浏览器补齐 Sec-CH-UA 等普通请求头"
             onChange={(clientHints) => updateCompatibility({ clientHints })}
           />
           <CompatibilityToggle
             checked={advancedCompatibility.secFetchHeaders}
-            label="Sec-Fetch 头模拟"
-            description="补齐文档和子资源请求上下文"
+            label="Sec-Fetch 头补齐"
+            description="补齐真实导航和子资源请求上下文"
             onChange={(secFetchHeaders) =>
               updateCompatibility({ secFetchHeaders })
             }
@@ -367,7 +446,7 @@ export function AppSettingsPanel({
           <CompatibilityToggle
             checked={advancedCompatibility.cloudflareRetry}
             label="Cloudflare 525 短重试"
-            description="文档级安全请求遇到 525 时短重试一次"
+            description="只处理上游握手波动，不处理验证码挑战"
             onChange={(cloudflareRetry) =>
               updateCompatibility({ cloudflareRetry })
             }
@@ -375,15 +454,38 @@ export function AppSettingsPanel({
           <CompatibilityToggle
             checked={advancedCompatibility.navigationPreflight}
             label="导航前诊断"
-            description="排障时启用，平时关闭以减少风控触发"
+            description="排障时启用，识别访问验证后停止代理导航"
             onChange={(navigationPreflight) =>
               updateCompatibility({ navigationPreflight })
             }
           />
+
+          <label className="settings-select-row">
+            <span>
+              <strong>请求超时</strong>
+              <small>代理请求等待上游响应的最长时间</small>
+            </span>
+            <select
+              value={advancedCompatibility.requestTimeout}
+              onChange={(event) =>
+                updateCompatibility({
+                  requestTimeout:
+                    event.currentTarget.value as RequestTimeoutMode
+                })
+              }
+            >
+              <option value="default">默认（15 秒）</option>
+              <option value="30s">30 秒</option>
+              <option value="60s">60 秒</option>
+              <option value="120s">120 秒</option>
+            </select>
+          </label>
         </section>
 
-        {settingsNotice || message ? (
-          <p className="settings-notice">{settingsNotice || message}</p>
+        {(settingsNotice || message || noticeClosing) ? (
+          <p className={`settings-notice${noticeClosing ? " closing" : ""}`}>
+            {noticeClosing ? prevNoticeRef.current : (settingsNotice || message)}
+          </p>
         ) : null}
       </aside>
     </div>

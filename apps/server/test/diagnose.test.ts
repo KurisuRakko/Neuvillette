@@ -146,6 +146,24 @@ describe("/api/proxy/diagnose", () => {
     await app.close();
   });
 
+  it("returns dns_failure code for unresolvable hostnames", async () => {
+    const app = await buildTestApp();
+    const cookie = await loginAsDev(app);
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/proxy/diagnose?url=https://definitely-nonexistent.invalid/",
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.ok).toBe(false);
+    expect(body.stage).toBe("dns");
+    // DNS 失败应有 code: "dns_failure"，便于前端区分 DNS 错误和 captcha
+    expect(body.code).toBe("dns_failure");
+    await app.close();
+  });
+
   it("returns a blocking security diagnostic without DNS lookup", async () => {
     const app = await buildTestApp({
       proxySecurityBlockedHosts: ["blocked.test", "*.cult.test"],

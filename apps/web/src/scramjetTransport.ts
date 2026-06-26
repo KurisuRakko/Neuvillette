@@ -28,6 +28,7 @@ import {
   toRawHeaders,
   withBrowserCompatibilityHeaders,
 } from "./transportHeaders";
+import { getWafCookieStore } from "./wafCookieStore";
 import { isMediaResourceUrl } from "./mediaResource";
 import { matchSiteProfile } from "./siteProfiles";
 import {
@@ -104,21 +105,63 @@ const CLOUDFLARE_SSL_HANDSHAKE_STATUS = 525;
 const CLOUDFLARE_SSL_RETRY_DELAY_MS = 120;
 const CLOUDFLARE_CHALLENGE_PLATFORM_PATH = "/cdn-cgi/challenge-platform/";
 
-function isXHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === "x.com" ||
-    host.endsWith(".x.com") ||
-    host === "twitter.com" ||
-    host.endsWith(".twitter.com")
-  );
+// ─── 网络错误重试（弱网线路优化）─────────────────────────────────────
+
+/** 最大重试次数；仅对幂等方法（GET/HEAD）生效，避免重复提交表单。
+ *  弱网环境下增至 3 次，给 TCP 重传和路由收敛留更多窗口。 */
+const NETWORK_RETRY_MAX = 3;
+/** 基础退避延迟（ms），每次重试翻倍：base * 2^attempt。
+ *  弱网 RTT 更高，400ms 起退才能有效错开拥塞窗口。 */
+const NETWORK_RETRY_BASE_DELAY_MS = 400;
+/** 总重试超时上限（ms）；超过此上限即使未达 max 也不再重试。
+ *  弱网放宽至 16s，覆盖卫星链路和高延迟移动网络场景。 */
+const NETWORK_RETRY_TOTAL_TIMEOUT_MS = 16_000;
+
+// ─── 请求对冲（Request Hedging）─────────────────────────────────────
+
+/**
+ * 对冲延迟（ms）：首请求发出后等待此时间，若未完成则发出第二个并发请求。
+ * 两个独立 TCP 连接同时丢包的概率远低于单个，可显著降低弱网尾部延迟。
+ * 设置为略高于正常 LAN 延迟（避免局域网内不必要的对冲），
+ * 同时远低于弱网 RTT（确保弱网下对冲请求及时发出）。
+ */
+const HEDGE_DELAY_MS = 400;
+
+// ─── 单请求超时保护 ─────────────────────────────────────────────
+
+/**
+ * 单次请求超时（ms）：防止弱网下半开 TCP 连接无限挂起，阻塞重试/对冲链路。
+ * 设置为 10s——足够覆盖弱网下正常 HTTP 请求（2-8s），同时在上限处及时熔断，
+ * 让对冲和重试机制有机会介入。与 NETWORK_RETRY_TOTAL_TIMEOUT_MS（16s）配合：
+ * 首个 hedged 尝试最多占用 ~10.4s，剩余预算留给后续重试。
+ */
+const REQUEST_TIMEOUT_MS = 10_000;
+
+/** 判断是否为可重试的网络错误（非 HTTP 状态码错误，而是传输层失败）。 */
+function isNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    // fetch() 在网络不通、DNS 失败、连接拒绝时抛出 TypeError
+    const msg = error.message.toLowerCase();
+    return (
+      msg.includes("fetch") ||
+      msg.includes("network") ||
+      msg.includes("timeout") ||
+      msg.includes("abort") ||
+      msg.includes("econnrefused") ||
+      msg.includes("enotfound") ||
+      msg.includes("econnreset") ||
+      msg.includes("etimedout") ||
+      msg.includes("socket")
+    );
+  }
+  if (error instanceof DOMException) {
+    return error.name === "AbortError" || error.name === "TimeoutError";
+  }
+  return false;
 }
 
 function isCloudflareChallengePlatformScript(remote: URL): boolean {
-  return (
-    isXHost(remote.hostname) &&
-    remote.pathname.startsWith(CLOUDFLARE_CHALLENGE_PLATFORM_PATH)
-  );
+  return remote.pathname.startsWith(CLOUDFLARE_CHALLENGE_PLATFORM_PATH);
 }
 
 function cloudflareChallengePlatformStub(remote: URL): TransferrableResponse {
@@ -128,11 +171,11 @@ function cloudflareChallengePlatformStub(remote: URL): TransferrableResponse {
     : "";
 
   return {
-    body: `${callbackScript}/* Neuvillette: skipped X Cloudflare challenge platform script. */\n`,
+    body: `${callbackScript}/* Neuvillette: skipped Cloudflare challenge platform script. */\n`,
     headers: [
       ["content-type", "application/javascript; charset=utf-8"],
       ["cache-control", "no-store"],
-      ["x-neuvillette-compat", "cloudflare-challenge-platform-stub"],
+      ["x-content-flag-compat", "cloudflare-challenge-platform-stub"],
     ],
     status: 200,
     statusText: "OK",
@@ -145,6 +188,32 @@ function isReadableStreamBody(body: BodyInit | null): body is ReadableStream {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 组合多个 AbortSignal，任一取消即触发合并后的 signal。
+ * 优先使用原生 AbortSignal.any()，不可用时回退到手动事件转发。
+ */
+function anySignal(...signals: (AbortSignal | undefined)[]): AbortSignal {
+  const defined = signals.filter((s): s is AbortSignal => s != null);
+  if (defined.length === 0) return new AbortController().signal;
+  if (defined.length === 1) return defined[0];
+
+  if (typeof (AbortSignal as any).any === "function") {
+    return (AbortSignal as any).any(defined);
+  }
+
+  const controller = new AbortController();
+  for (const sig of defined) {
+    if (sig.aborted) {
+      controller.abort(sig.reason);
+      break;
+    }
+    sig.addEventListener("abort", () => controller.abort(sig.reason), {
+      once: true,
+    });
+  }
+  return controller.signal;
 }
 
 function streamChunkSize(chunk: unknown): number {
@@ -204,19 +273,19 @@ function detectContentFlags(headers: RawHeaders): void {
     STREAM_CONTENT_PREFIXES.some((p) => contentType.includes(p)) ||
     transferEncoding.includes("chunked")
   ) {
-    headers.push(["x-neuvillette-stream", "sse"]);
+    headers.push(["x-content-flag-stream", "sse"]);
   }
 
   if (contentDisposition.includes("attachment") || contentDisposition.includes("inline")) {
-    headers.push(["x-neuvillette-download", "1"]);
+    headers.push(["x-content-flag-download", "1"]);
   }
 
   if (BINARY_CONTENT_PREFIXES.some((p) => contentType.includes(p))) {
-    headers.push(["x-neuvillette-binary", "1"]);
+    headers.push(["x-content-flag-binary", "1"]);
   }
 
   if (upgrade.toLowerCase() === "websocket") {
-    headers.push(["x-neuvillette-websocket", "1"]);
+    headers.push(["x-content-flag-websocket", "1"]);
   }
 }
 
@@ -298,7 +367,7 @@ function diagnoseResponseCompatibility(
   ) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在进行 Cloudflare 验证，代理内无法通过，可尝试直接打开",
+      message: "目标站点正在进行 Cloudflare 验证，代理内无法保证完成验证，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -309,7 +378,7 @@ function diagnoseResponseCompatibility(
   if (server.includes("akamai") && [403, 429].includes(status)) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在使用 Akamai 防护进行访问控制，代理内可能受限",
+      message: "目标站点正在使用 Akamai 防护进行访问控制，代理内无法保证继续访问，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -319,7 +388,7 @@ function diagnoseResponseCompatibility(
   if (server.includes("incapsula") || /visid_incap_/i.test(setCookie)) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在使用 Imperva/Incapsula 安全防护，代理内可能被拦截",
+      message: "目标站点正在使用 Imperva/Incapsula 安全防护，代理内无法保证继续访问，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -329,7 +398,7 @@ function diagnoseResponseCompatibility(
   if (server.includes("datadome") || (readFirstRawHeader(headers, "x-datadome")?.length || 0) > 0) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在使用 DataDome 反机器人防护，代理内可能被检测",
+      message: "目标站点正在使用 DataDome 访问控制，代理内无法保证完成验证，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -342,7 +411,7 @@ function diagnoseResponseCompatibility(
   ) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在使用 PerimeterX/HUMAN 反自动化防护，代理内可能受限",
+      message: "目标站点正在使用 PerimeterX/HUMAN 访问控制，代理内无法保证继续访问，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -352,7 +421,7 @@ function diagnoseResponseCompatibility(
   if (server.includes("shape") && [403, 429].includes(status)) {
     issues.push({
       kind: "bot_protection",
-      message: "目标站点正在使用 Shape/F5 安全防护，代理内可能被拦截",
+      message: "目标站点正在使用 Shape/F5 安全防护，代理内无法保证继续访问，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -419,7 +488,7 @@ function diagnoseResponseCompatibility(
     } else {
       switch (statusKind) {
         case "rate_limited":
-          message = "目标站点正在限流，代理内可能暂时不可用";
+          message = "目标站点正在限流或进行访问控制，代理内无法保证继续访问，请直接打开目标站点或稍后再试";
           break;
         case "access_denied":
           message = "目标站点拒绝了代理请求，可能需要登录或禁止代理访问";
@@ -441,7 +510,7 @@ function diagnoseResponseCompatibility(
   if (/hcaptcha/i.test(setCookie) || /hcaptcha/i.test(server)) {
     issues.push({
       kind: "captcha",
-      message: "目标站点正在使用 hCaptcha 人机验证，代理内无法完成",
+      message: "目标站点正在使用 hCaptcha 人机验证，代理内无法保证完成验证，请直接打开目标站点",
       url,
       source: "response_headers",
     });
@@ -537,6 +606,122 @@ export class BareSessionTransport implements ProxyTransport {
     );
   }
 
+  /**
+   * 带退避重试 + 请求对冲的请求包装。
+   * - 文档型 GET/HEAD 首次尝试启用对冲（两个并发请求，先到先得）
+   * - 仅对网络层错误重试；HTTP 状态码错误（4xx/5xx）直接返回不重试
+   */
+  private async requestWithRetry(
+    remote: URL,
+    method: string,
+    body: BodyInit | null,
+    requestHeaders: RawHeaders,
+    signal: AbortSignal | undefined,
+    retryable: boolean,
+  ): Promise<{
+    response: TransferrableResponse;
+    diagnosticHeaders: RawHeaders;
+  }> {
+    let lastError: unknown;
+    const startTime = Date.now();
+
+    // 仅对文档型幂等请求启用对冲，避免对子资源造成不必要的重复请求
+    const canHedge =
+      retryable && body === null && isDocumentLikeRequest(requestHeaders);
+
+    for (let attempt = 0; attempt <= (retryable ? NETWORK_RETRY_MAX : 0); attempt++) {
+      // 检查是否超过总超时
+      if (attempt > 0 && Date.now() - startTime > NETWORK_RETRY_TOTAL_TIMEOUT_MS) {
+        break;
+      }
+
+      try {
+        if (canHedge && attempt === 0) {
+          // 首轮：对冲请求——两个并发 TCP 连接，取先成功的响应
+          return await this.hedgedRequestOnce(
+            remote, method, body, requestHeaders, signal,
+          );
+        }
+        return await this.requestOnce(remote, method, body, requestHeaders, signal);
+      } catch (error) {
+        lastError = error;
+        if (!retryable || !isNetworkError(error)) throw error;
+
+        // 已达最大重试次数或 signal 已取消，不再重试
+        if (attempt >= NETWORK_RETRY_MAX || signal?.aborted) {
+          throw error;
+        }
+
+        // 指数退避：400, 800, 1600 ms
+        const delay = NETWORK_RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+        await sleep(delay);
+      }
+    }
+
+    throw lastError;
+  }
+
+  /**
+   * 请求对冲（Request Hedging）：对文档型请求同时在两个独立 TCP 连接上
+   * 发出相同请求，取先成功的响应。弱网下两个连接同时丢包的概率远低于单个，
+   * 可有效降低页面加载的尾部延迟。
+   *
+   * 首请求立即发出，对冲请求延迟 HEDGE_DELAY_MS 后发出。
+   * 若首请求在对冲延迟内完成，对冲请求不会被发出。
+   */
+  private async hedgedRequestOnce(
+    remote: URL,
+    method: string,
+    body: BodyInit | null,
+    requestHeaders: RawHeaders,
+    signal: AbortSignal | undefined,
+  ): Promise<{
+    response: TransferrableResponse;
+    diagnosticHeaders: RawHeaders;
+  }> {
+    const hedgeController = new AbortController();
+    const linkedSignal = signal
+      ? anySignal(signal, hedgeController.signal)
+      : hedgeController.signal;
+
+    type Safe =
+      | { ok: true; res: { response: TransferrableResponse; diagnosticHeaders: RawHeaders }; which: "primary" | "hedge" }
+      | { ok: false; err: unknown; which: "primary" | "hedge" };
+
+    const safePrimary: Promise<Safe> = this.requestOnce(
+      remote, method, body, requestHeaders, linkedSignal,
+    )
+      .then((res) => ({ ok: true as const, res, which: "primary" as const }))
+      .catch((err) => ({ ok: false as const, err, which: "primary" as const }));
+
+    // 对冲请求：延迟 HEDGE_DELAY_MS 后发出，给首请求一个先完成的机会
+    const safeHedged: Promise<Safe> = sleep(HEDGE_DELAY_MS).then(() =>
+      this.requestOnce(
+        remote, method, body, requestHeaders, linkedSignal,
+      )
+        .then((res) => ({ ok: true as const, res, which: "hedge" as const }))
+        .catch((err) => ({ ok: false as const, err, which: "hedge" as const })),
+    );
+
+    const first = await Promise.race([safePrimary, safeHedged]);
+
+    if (first.ok) {
+      hedgeController.abort();
+      return first.res;
+    }
+
+    // 首个完成的以错误结束，等待另一个请求
+    const second = first.which === "primary" ? await safeHedged : await safePrimary;
+
+    if (second.ok) {
+      hedgeController.abort();
+      return second.res;
+    }
+
+    // 两个请求都失败，抛出首个错误（更接近真实原因）
+    throw first.err;
+  }
+
   private async requestOnce(
     remote: URL,
     method: string,
@@ -547,29 +732,51 @@ export class BareSessionTransport implements ProxyTransport {
     response: TransferrableResponse;
     diagnosticHeaders: RawHeaders;
   }> {
-    const bareResponse = (await this.client.request(
-      remote,
-      method,
-      body,
-      toBareHeaders(requestHeaders),
-      signal,
-    )) as BareClientResponse;
-    const rawHeaders = toRawHeaders(bareResponse.headers);
-    const profile = matchSiteProfile(remote.hostname);
-    const isMedia = isMediaResourceUrl(remote, profile);
-    const response = {
-      ...bareResponse,
-      headers: sanitizeProxyResponseHeaders(rawHeaders, {
-        isMedia,
-        mediaRangeHeaders: this.compatibility.mediaRangeHeaders,
-      }),
-    };
-    detectContentFlags(response.headers);
+    // 单请求超时熔断：防止弱网下半开连接无限挂起
+    const timeoutController = new AbortController();
+    const timeoutId = setTimeout(
+      () => timeoutController.abort(
+        new DOMException(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`, "TimeoutError")
+      ),
+      REQUEST_TIMEOUT_MS,
+    );
 
-    return {
-      response,
-      diagnosticHeaders: rawHeaders,
-    };
+    // 外部 signal 取消时同步清理 timer，避免泄漏
+    if (signal) {
+      signal.addEventListener("abort", () => clearTimeout(timeoutId), { once: true });
+    }
+
+    const linkedSignal = signal
+      ? anySignal(signal, timeoutController.signal)
+      : timeoutController.signal;
+
+    try {
+      const bareResponse = (await this.client.request(
+        remote,
+        method,
+        body,
+        toBareHeaders(requestHeaders),
+        linkedSignal,
+      )) as BareClientResponse;
+      const rawHeaders = toRawHeaders(bareResponse.headers);
+      const profile = matchSiteProfile(remote.hostname);
+      const isMedia = isMediaResourceUrl(remote, profile);
+      const response = {
+        ...bareResponse,
+        headers: sanitizeProxyResponseHeaders(rawHeaders, {
+          isMedia,
+          mediaRangeHeaders: this.compatibility.mediaRangeHeaders,
+        }),
+      };
+      detectContentFlags(response.headers);
+
+      return {
+        response,
+        diagnosticHeaders: rawHeaders,
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   async request(
@@ -585,20 +792,44 @@ export class BareSessionTransport implements ProxyTransport {
 
     let response: TransferrableResponse;
     let diagnosticHeaders: RawHeaders;
-    const requestHeaders = withBrowserCompatibilityHeaders(headers, undefined, {
+    const siteProfile = matchSiteProfile(remote.hostname);
+    let requestHeaders = withBrowserCompatibilityHeaders(headers, undefined, {
       remote,
       method,
       ...this.compatibility,
+      headerProfile: siteProfile?.headerProfile || null,
     });
+
+    // 注入 WAF 挑战 Cookie（Cloudflare __cf_bm, Akamai ak_bmsc 等）
+    // 这些 Cookie 在之前的请求中通过挑战获得，需要在后续请求中携带
+    const wafStore = getWafCookieStore();
+    const storedWafCookies = await wafStore.getCookieHeader(remote.hostname);
+    if (storedWafCookies) {
+      // 合并到现有 Cookie 头（不覆盖目标站点原本的 Cookie）
+      const existingCookie = requestHeaders.find(
+        ([k]) => k.toLowerCase() === "cookie"
+      );
+      if (existingCookie) {
+        existingCookie[1] = `${existingCookie[1]}; ${storedWafCookies}`;
+      } else {
+        requestHeaders.push(["Cookie", storedWafCookies]);
+      }
+    }
+
     const stableBody = await stabilizeRequestBody(body);
 
+    // 弱网重试：仅对幂等方法在传输层失败时自动重试。
+    const retryableMethod =
+      method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
+
     try {
-      let result = await this.requestOnce(
+      let result = await this.requestWithRetry(
         remote,
         method,
         stableBody,
         requestHeaders,
         signal,
+        retryableMethod,
       );
 
       if (
@@ -634,6 +865,19 @@ export class BareSessionTransport implements ProxyTransport {
     } catch (error) {
       response = createTransportErrorResponse(error, requestHeaders);
       diagnosticHeaders = response.headers;
+    }
+
+    // 持久化 WAF 挑战 Cookie，避免下次导航重新触发挑战
+    const setCookieHeaders: string[] = [];
+    for (const [key, value] of diagnosticHeaders) {
+      if (key.toLowerCase() === "set-cookie") {
+        setCookieHeaders.push(value);
+      }
+    }
+    if (setCookieHeaders.length > 0) {
+      wafStore.absorbResponse(remote.hostname, setCookieHeaders).catch(() => {
+        // 静默失败：Cookie 持久化失败不影响功能
+      });
     }
 
     // 统一兼容性诊断

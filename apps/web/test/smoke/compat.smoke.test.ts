@@ -3,13 +3,39 @@
  *
  * 验证代理页面基本可用、兼容性提示可见、诊断端点正常。
  * 使用 dev auth 模式绕过 Priestess 登录。
+ *
+ * 默认只跑本地 mock / example.com / 本地 API，不依赖真实外网。
+ * 设置 SMOKE_COMPAT=1 才跑真实站点冒烟。
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  shouldRunCompat,
+  SITE_SMOKE_TARGETS,
+  validateSiteSmokeOutcome,
+  type SiteSmokeTarget
+} from "./siteSmokeTargets.js";
 
 const DEFAULT_URL = "https://lite.duckduckgo.com/lite/";
 const PRODUCT_NAME = "Neuvillette";
-const RAKKO_CONNECT_TOAST_MESSAGE =
-  "这个页面可能无法正常运行，建议使用 Rakko Connect+ 运行";
+const OPEN_DIRECT_TOAST_MESSAGE =
+  "这个页面可能无法在代理内完成验证，建议直接打开目标站点";
+
+async function submitAddressNavigation(
+  page: Page,
+  targetUrl: string
+): Promise<void> {
+  const addressInput = page.locator(".address-field input");
+  await expect(addressInput).toBeVisible({ timeout: 15_000 });
+  await addressInput.fill(targetUrl);
+
+  // 地址栏在真实导航时可能被 React 重新挂载；提交表单能保留同一条产品路径，
+  // 同时避免 Playwright 等待旧 input 的 Enter 事件导致偶发 detach。
+  await page.locator(".address-form").evaluate((form) => {
+    if (form instanceof HTMLFormElement) {
+      form.requestSubmit();
+    }
+  });
+}
 
 test.describe("compatibility smoke", () => {
   test("app shell loads and shows login gate", async ({ page }) => {
@@ -116,6 +142,7 @@ test.describe("compatibility smoke", () => {
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
 
+    const viewportShell = page.locator(".viewport-shell");
     const searchInput = page.getByRole("textbox", { name: "Neuvillette search" });
     await expect(searchInput).toBeVisible({ timeout: 10_000 });
     await searchInput.fill("youtube music");
@@ -136,6 +163,11 @@ test.describe("compatibility smoke", () => {
     );
     await expect(page.locator(".rakko-intro-card")).toHaveCount(0);
     await expect(page.locator(".rakko-search-home.instant")).toBeVisible();
+    await expect(viewportShell).toHaveAttribute("data-surface", "starter");
+    await expect(page.locator(".rakko-search-home.instant")).toHaveCSS(
+      "animation-name",
+      "vp-surface-enter"
+    );
     await expect(
       page.getByRole("textbox", { name: "Neuvillette search" })
     ).toBeVisible();
@@ -150,9 +182,19 @@ test.describe("compatibility smoke", () => {
     await page.getByRole("button", { name: "Search" }).click();
     await expect(topbar).toBeVisible({ timeout: 10_000 });
 
+    await expect(viewportShell).toHaveAttribute("data-surface", "proxy");
+    await expect(page.locator(".frame-host.active")).toHaveCSS(
+      "animation-name",
+      "vp-frame-enter"
+    );
+
     await topbar.getByRole("button", { name: "设置" }).click();
     const appSettingsDialog = page.getByRole("dialog", { name: "设置" });
     await expect(appSettingsDialog).toBeVisible();
+    await expect(appSettingsDialog).toHaveCSS(
+      "animation-name",
+      "settings-panel-in"
+    );
     const logoutButtonBox = await appSettingsDialog
       .getByRole("button", { name: "退出" })
       .boundingBox();
@@ -175,7 +217,36 @@ test.describe("compatibility smoke", () => {
     });
     const floatingBox = await floatingControl.boundingBox();
     expect(floatingBox).not.toBeNull();
-    expect(floatingBox!.y).toBeLessThanOrEqual(16);
+    // 默认 y=64，不贴着目标站顶部按钮
+    expect(floatingBox!.y).toBeGreaterThanOrEqual(48);
+    // 胶囊不超出视口右边界
+    const viewportWidth = page.viewportSize()?.width ?? 1280;
+    expect(floatingBox!.x + floatingBox!.width).toBeLessThanOrEqual(viewportWidth - 8);
+    expect(floatingBox!.width).toBeLessThanOrEqual(156);
+    // 域名文本可见
+    await expect(floatingControl.locator(".floating-domain-text")).toContainText(
+      "example.com"
+    );
+    // aria-label 包含当前站点
+    await expect(floatingControl).toHaveAttribute(
+      "aria-label",
+      /当前站点 example\.com/
+    );
+
+    // 展开顶栏，导航到另一个普通站点，验证 proxy 域名切换过渡
+    await floatingControl.click();
+    await expect(topbar).toBeVisible({ timeout: 5_000 });
+    await page.getByRole("textbox", { name: "地址" }).fill(
+      "https://example.org/"
+    );
+    await page.keyboard.press("Enter");
+    await expect(viewportShell).toHaveAttribute("data-surface", "proxy", {
+      timeout: 10_000
+    });
+    await expect(viewportShell).toHaveAttribute(
+      "data-surface-key",
+      "proxy:example.org"
+    );
   });
 
   test("advanced compatibility settings default to compatibility first and persist", async ({ page }) => {
@@ -217,19 +288,16 @@ test.describe("compatibility smoke", () => {
     await dialog.getByRole("button", { name: "关闭设置" }).click();
     await expect(dialog).toBeHidden();
 
-    const addressInput = page.locator(".address-field input");
-    await addressInput.fill("https://example.org/");
-    await addressInput.press("Enter");
+    await submitAddressNavigation(page, "https://example.org/");
     await expect.poll(() => diagnoseCalls).toBeGreaterThan(0);
 
     await page.reload();
-    const reloadedSearchInput = page.getByRole("textbox", {
-      name: "Neuvillette search"
-    });
-    await expect(reloadedSearchInput).toBeVisible({ timeout: 10_000 });
-    await reloadedSearchInput.fill("https://example.com/");
-    await page.getByRole("button", { name: "Search" }).click();
     await expect(topbar).toBeVisible({ timeout: 10_000 });
+    await submitAddressNavigation(page, "https://example.com/");
+    await expect(page.locator(".address-field input")).toHaveValue(
+      "https://example.com/",
+      { timeout: 10_000 }
+    );
     await topbar.getByRole("button", { name: "设置" }).click();
     await expect(dialog.getByRole("checkbox", { name: /屏蔽 WebRTC/ }))
       .toBeChecked();
@@ -299,7 +367,7 @@ test.describe("compatibility smoke", () => {
     const toast = page.locator(".compat-toast");
     await expect(toast).toBeVisible({ timeout: 5_000 });
     await expect(toast.locator(".compat-toast-text")).toHaveText(
-      RAKKO_CONNECT_TOAST_MESSAGE
+      OPEN_DIRECT_TOAST_MESSAGE
     );
   });
 
@@ -312,11 +380,7 @@ test.describe("compatibility smoke", () => {
 
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
-    const addressInput = page.locator(".address-field input");
-    await expect(addressInput).toBeVisible({ timeout: 10_000 });
-
-    await addressInput.fill("https://example.com/");
-    await addressInput.press("Enter");
+    await submitAddressNavigation(page, "https://example.com/");
 
     await expect.poll(() => diagnoseCalls).toBe(0);
   });
@@ -338,6 +402,58 @@ test.describe("compatibility smoke", () => {
     });
 
     await expect.poll(() => diagnoseCalls).toBeGreaterThan(0);
+  });
+
+  test("challenge overlay lets the user try manual verification in proxy", async ({ page }) => {
+    let diagnoseCalls = 0;
+    await page.route("**/api/proxy/diagnose**", async (route) => {
+      const requestUrl = new URL(route.request().url());
+      const target = requestUrl.searchParams.get("url") || "";
+      if (!target.includes("example.com")) {
+        await route.continue();
+        return;
+      }
+
+      diagnoseCalls += 1;
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          url: "https://example.com/",
+          finalUrl: "https://example.com/challenge",
+          stage: "risk",
+          preflightStatus: 403,
+          risks: [
+            {
+              code: "hcaptcha_challenge",
+              message:
+                "目标站点正在使用 hCaptcha 人机验证，代理内无法保证完成验证"
+            }
+          ],
+          suggestedAction: "open_direct"
+        })
+      });
+    });
+
+    await page.goto("/auth/dev-login");
+    await page.waitForURL("/", { timeout: 10_000 });
+    await page.goto(
+      `/?url=${encodeURIComponent("https://example.com/")}&compat_preflight=1`
+    );
+
+    await expect(page.locator(".proxy-failure-state h1")).toHaveText(
+      "需要目标站点验证",
+      { timeout: 10_000 }
+    );
+    expect(diagnoseCalls).toBe(1);
+    await expect(page.getByRole("link", { name: "直接打开" })).toBeVisible();
+    await page.getByRole("button", { name: "在代理内尝试" }).click();
+
+    await expect(page.locator(".proxy-failure-state")).toBeHidden({
+      timeout: 5_000
+    });
+    await page.waitForTimeout(500);
+    expect(diagnoseCalls).toBe(1);
   });
 
   test("preflight returns diagnostics field", async ({ page }) => {
@@ -442,8 +558,84 @@ test.describe("compatibility smoke", () => {
 
 // ========== 真实站点兼容性 Smoke（需 SMOKE_COMPAT=1 开启） ==========
 
-// 真实站点测试默认跳过，需要显式设置 SMOKE_COMPAT=1
-const shouldRunCompat = process.env.SMOKE_COMPAT === "1";
+/**
+ * 对单个真实站点执行冒烟测试。
+ * 不要求代理内通过验证码；只要求页面可分辨（可见内容或结构化诊断）。
+ */
+async function runSiteSmokeTest(
+  page: Page,
+  target: SiteSmokeTarget
+): Promise<void> {
+  const consoleErrors: string[] = [];
+  page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+  await page.goto("/auth/dev-login");
+  await page.waitForURL("/", { timeout: 10_000 });
+  await submitAddressNavigation(page, target.url);
+
+  // 等待 iframe 加载或诊断覆盖层
+  const frame = page.locator(".proxy-frame");
+  await expect(frame).toBeAttached({ timeout: 20_000 });
+
+  let frameVisible = false;
+  try {
+    const frameBox = await frame.boundingBox({ timeout: 8_000 });
+    frameVisible = Boolean(
+      frameBox && frameBox.width > 0 && frameBox.height > 0
+    );
+  } catch {
+    frameVisible = false;
+  }
+
+  // 检查结构化诊断（覆盖层或 toast）
+  const failureState = page.locator(".proxy-failure-state");
+  const toast = page.locator(".compat-toast");
+  const diagnosticVisible =
+    (await failureState.isVisible({ timeout: 5_000 }).catch(() => false)) ||
+    (await toast.isVisible({ timeout: 5_000 }).catch(() => false));
+
+  if (diagnosticVisible) {
+    const failureMsg = await page
+      .locator(".proxy-failure-message")
+      .textContent()
+      .catch(() => "");
+    const toastMsg = await toast
+      .locator(".compat-toast-text")
+      .textContent()
+      .catch(() => "");
+    const diagnoseResult = await page
+      .evaluate(
+        async (url) => {
+          const res = await fetch(
+            `/api/proxy/diagnose?url=${encodeURIComponent(url)}`,
+            { credentials: "same-origin" }
+          );
+          return res.json();
+        },
+        target.url
+      )
+      .catch(() => null);
+    console.info(
+      `[compat-smoke] ${target.label}: 诊断已触发 — failure="${failureMsg}" toast="${toastMsg}" ` +
+        `diagnose=${JSON.stringify(diagnoseResult)}`
+    );
+  }
+
+  const outcome = validateSiteSmokeOutcome({
+    label: target.label,
+    target,
+    frameVisible,
+    diagnosticOrToastVisible: diagnosticVisible,
+    consoleErrors
+  });
+
+  if (outcome) {
+    // SMOKE_COMPAT=1 时静默失败即为硬错误，不允许页面不可见且无诊断提示。
+    throw new Error(
+      `[compat-smoke] ${outcome} (barriers: ${target.knownBarriers || "unknown"})`
+    );
+  }
+}
 
 test.describe("compatibility site smoke", () => {
   test.skip(
@@ -451,120 +643,13 @@ test.describe("compatibility site smoke", () => {
     "Set SMOKE_COMPAT=1 to run real-site compatibility smoke tests"
   );
 
-  test.describe.configure({ mode: "serial", timeout: 60_000 });
+  test.describe.configure({ mode: "serial", timeout: 90_000 });
 
-  test("AO3 home page renders or returns structured diagnostics", async ({ page }) => {
-    await page.goto("/auth/dev-login");
-    await page.waitForURL("/", { timeout: 10_000 });
-
-    const addressInput = page.locator(".address-field input");
-    await expect(addressInput).toBeVisible({ timeout: 15_000 });
-
-    const targetUrl = "https://archiveofourown.org/";
-    // AO3 smoke 使用首页，避免把搜索页当作自动抓取目标。
-    await addressInput.fill(targetUrl);
-    await addressInput.press("Enter");
-
-    // 等待 iframe 加载
-    const frame = page.locator(".proxy-frame");
-    await expect(frame).toBeAttached({ timeout: 15_000 });
-
-    // 等待加载完成（至少 iframe 非空）
-    const frameBox = await frame.boundingBox();
-    expect(frameBox).not.toBeNull();
-    expect(frameBox!.width).toBeGreaterThan(0);
-    expect(frameBox!.height).toBeGreaterThan(0);
-
-    // 检查是否出现代理错误覆盖层
-    const failureState = page.locator(".proxy-failure-state");
-    if (await failureState.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      const message = await page.locator(".proxy-failure-message").textContent().catch(() => "unknown");
-      const diagnosis = await page.evaluate(async (url) => {
-        const res = await fetch(
-          `/api/proxy/diagnose?url=${encodeURIComponent(url)}`,
-          { credentials: "same-origin" }
-        );
-        return res.json();
-      }, targetUrl);
-      console.warn(
-        `[compat-smoke] AO3: 代理加载失败 (${message}) —— ${JSON.stringify(diagnosis)}`
-      );
-    }
-  });
-
-  test("YouTube public video page loads without crash", async ({ page }) => {
-    await page.goto("/auth/dev-login");
-    await page.waitForURL("/", { timeout: 10_000 });
-
-    const addressInput = page.locator(".address-field input");
-    await expect(addressInput).toBeVisible({ timeout: 15_000 });
-
-    // 导航到 YouTube 公开视频（Music category, no DRM）
-    await addressInput.fill("https://www.youtube.com/watch?v=jfKfPfyJRdk");
-    await addressInput.press("Enter");
-
-    const frame = page.locator(".proxy-frame");
-    await expect(frame).toBeAttached({ timeout: 15_000 });
-
-    const frameBox = await frame.boundingBox();
-    expect(frameBox).not.toBeNull();
-    expect(frameBox!.width).toBeGreaterThan(0);
-    expect(frameBox!.height).toBeGreaterThan(0);
-
-    // YouTube 可能显示挑战页或登录墙，检查兼容性 toast
-    const toast = page.locator(".compat-toast");
-    if (await toast.isVisible({ timeout: 8_000 }).catch(() => false)) {
-      const toastText = await toast.locator(".compat-toast-text").textContent().catch(() => "unknown");
-      console.info(
-        `[compat-smoke] YouTube: 兼容提示已触发 (${toastText})`
-      );
-    }
-
-    // 检查代理失败覆盖层
-    const failureState = page.locator(".proxy-failure-state");
-    if (await failureState.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      const message = await page.locator(".proxy-failure-message").textContent().catch(() => "unknown");
-      console.warn(
-        `[compat-smoke] YouTube: 代理加载失败 (${message}) —— 站点: youtube, 阶段: page_load, 诊断: ${message}`
-      );
-    }
-  });
-
-  test("X public profile page renders or shows login prompt", async ({ page }) => {
-    await page.goto("/auth/dev-login");
-    await page.waitForURL("/", { timeout: 10_000 });
-
-    const addressInput = page.locator(".address-field input");
-    await expect(addressInput).toBeVisible({ timeout: 15_000 });
-
-    // 导航到公开的 X 主页
-    await addressInput.fill("https://x.com/");
-    await addressInput.press("Enter");
-
-    const frame = page.locator(".proxy-frame");
-    await expect(frame).toBeAttached({ timeout: 15_000 });
-
-    const frameBox = await frame.boundingBox();
-    expect(frameBox).not.toBeNull();
-    expect(frameBox!.width).toBeGreaterThan(0);
-    expect(frameBox!.height).toBeGreaterThan(0);
-
-    // X 可能需要登录，检查是否有兼容提示
-    const toast = page.locator(".compat-toast");
-    if (await toast.isVisible({ timeout: 8_000 }).catch(() => false)) {
-      const toastText = await toast.locator(".compat-toast-text").textContent().catch(() => "unknown");
-      console.info(
-        `[compat-smoke] X: 兼容提示已触发 (${toastText})`
-      );
-    }
-
-    // 检查代理失败覆盖层
-    const failureState = page.locator(".proxy-failure-state");
-    if (await failureState.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      const message = await page.locator(".proxy-failure-message").textContent().catch(() => "unknown");
-      console.warn(
-        `[compat-smoke] X: 代理加载失败 (${message}) —— 站点: x, 阶段: page_load, 诊断: ${message}`
-      );
-    }
-  });
+  for (const target of SITE_SMOKE_TARGETS) {
+    test(`${target.label} does not crash and shows content or diagnostics`, async ({
+      page
+    }) => {
+      await runSiteSmokeTest(page, target);
+    });
+  }
 });

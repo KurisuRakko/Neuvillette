@@ -18,7 +18,7 @@ pnpm install
 cp .env.example .env
 ```
 
-For local Priestess login, Phainon must allow `http://localhost:5173` and `http://localhost:5173/auth/callback` for `PRIESTESS_APP_ID`. For local UI smoke tests without Priestess, set `DEV_AUTH_ENABLED=true`; this still requires an explicit login action and remains disabled in production.
+Local development uses `/auth/dev-login` by default, so the UI will not call Priestess/OIDC when you click login. To test the real Priestess login flow locally, set `DEV_AUTH_ENABLED=false` and make Phainon allow `http://localhost:5173` and `http://localhost:5173/auth/callback` for `PRIESTESS_APP_ID`; dev auth is always rejected in production.
 
 ```bash
 pnpm build

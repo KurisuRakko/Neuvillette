@@ -1,5 +1,8 @@
-export const SCRAMJET_SERVICE_WORKER = `
-importScripts("/controller/controller.sw.js");
+import type { ProxyPathsConfig } from "./types.js";
+
+export function buildScramjetServiceWorker(paths: ProxyPathsConfig): string {
+  return `
+importScripts("${paths.controllerPrefix}controller.sw.js");
 
 const shellTargetParam = "url";
 
@@ -15,21 +18,43 @@ function parseHttpTargetUrl(value) {
   }
 }
 
+// 检测递归代理 URL（目标 URL 中又包含本代理源），提取最终目标，防止 /proxy/.../proxy/... 嵌套。
+// 例如 Google 图片搜索结果生成的缩略图 URL 可能把本代理源当作 referrer 拼进目标 URL。
+function unwrapRecursiveProxyTarget(targetUrl) {
+  const proxyOrigin = self.location.origin;
+  if (!targetUrl.startsWith(proxyOrigin + "/proxy/")) return targetUrl;
+
+  // 递归解包，最多 3 层，防止无限循环
+  for (let depth = 0; depth < 3; depth++) {
+    const url = new URL(targetUrl);
+    if (url.origin !== proxyOrigin || !url.pathname.startsWith("/proxy/")) break;
+    const inner = readProxyPathTarget(url.pathname);
+    if (!inner || inner === targetUrl) break;
+    targetUrl = inner;
+  }
+  return targetUrl;
+}
+
 function readProxyPathTarget(pathname) {
   if (!pathname.startsWith("/proxy/")) return null;
 
   for (const segment of pathname.split("/")) {
-    const candidates = [segment];
-    try {
-      candidates.push(decodeURIComponent(segment));
-    } catch {
-      // Scramjet 路径偶尔会带不完整转义，跳过坏片段即可。
+    // 跳过明显不是 URL 的片段，避免把短路径段误当 URL 送给 Scramjet
+    if (segment.length < 10 && !segment.includes("%")) continue;
+
+    let candidate = segment;
+    // 只在看起来像是编码过的 URL 时才尝试解码
+    if (candidate.includes("%")) {
+      try {
+        candidate = decodeURIComponent(segment);
+      } catch {
+        // 解码失败时使用原始段继续尝试
+        candidate = segment;
+      }
     }
 
-    for (const candidate of candidates) {
-      const target = parseHttpTargetUrl(candidate);
-      if (target) return target;
-    }
+    const target = parseHttpTargetUrl(candidate);
+    if (target) return unwrapRecursiveProxyTarget(target);
   }
 
   return null;
@@ -72,21 +97,80 @@ function addProxyDocumentIsolationHeaders(response, request) {
   });
 }
 
+// ─── 静态资源缓存策略（弱网优化）─────────────────────────────────────────
+// 缓存 Scramjet 运行时、Controller 注入脚本和 WASM，这些资源在部署更新前不变。
+// 策略：Cache-First（优先缓存），后台 stale-while-revalidate 更新。
+
+const STATIC_CACHE_NAME = "neuvillette-static-v1";
+const STATIC_CACHE_PATTERNS = [
+  new URL("${paths.scramPrefix}scramjet_bundled.js", self.location.origin).href,
+  new URL("${paths.scramPrefix}scramjet.js", self.location.origin).href,
+  new URL("${paths.scramPrefix}scramjet.wasm", self.location.origin).href,
+  new URL("${paths.controllerPrefix}controller.api.js", self.location.origin).href,
+  new URL("${paths.controllerPrefix}controller.inject.js", self.location.origin).href,
+  new URL("${paths.controllerPrefix}controller.sw.js", self.location.origin).href,
+];
+
+function isStaticCachedAsset(url) {
+  return STATIC_CACHE_PATTERNS.some((pattern) => url.href === pattern);
+}
+
 self.addEventListener("install", (event) => {
-  // 代理运行时升级后立刻切到新 worker，避免旧 Scramjet 逻辑继续接管请求。
-  event.waitUntil(self.skipWaiting());
+  // 预热：安装阶段即缓存静态资源，后续请求可直接从缓存命中。
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(STATIC_CACHE_NAME);
+      await cache.addAll(STATIC_CACHE_PATTERNS).catch(() => {
+        // 部分资源可能尚未部署（如开发环境），忽略缓存失败。
+      });
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener("activate", (event) => {
-  // 新 worker 接管现有页面，减少用户刷新后仍被旧 Service Worker 控制的概率。
-  event.waitUntil(self.clients.claim());
+  // 清理旧版本缓存，避免磁盘膨胀。
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith("neuvillette-static-") && k !== STATIC_CACHE_NAME)
+          .map((k) => caches.delete(k))
+      );
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
+  const url = new URL(request.url);
+
+  // ── 静态资源缓存优先（弱网优化） ──
+  // Scramjet 运行时/Controller/WASM 在一次部署内不变，Cache-First 消除重复下载。
+  if (request.method === "GET" && isStaticCachedAsset(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(STATIC_CACHE_NAME);
+        const cached = await cache.match(request);
+        if (cached) {
+          // 后台 stale-while-revalidate：返回缓存的同时异步更新
+          cache.add(request).catch(() => {});
+          return cached;
+        }
+        // 缓存未命中（首次或缓存被清），走网络并缓存
+        const networkResponse = await fetch(request);
+        if (networkResponse.ok) {
+          cache.put(request, networkResponse.clone()).catch(() => {});
+        }
+        return networkResponse;
+      })()
+    );
+    return;
+  }
 
   // 放过浏览器扩展、blob、data URL 和非 GET/HEAD/POST 请求
-  const url = new URL(request.url);
   if (
     url.protocol === "chrome-extension:" ||
     url.protocol === "blob:" ||
@@ -143,3 +227,4 @@ self.addEventListener("unhandledrejection", (event) => {
   console.error("[Neuvillette] SW unhandled rejection:", event.reason);
 });
 `.trimStart();
+}

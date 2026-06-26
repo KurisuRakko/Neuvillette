@@ -134,9 +134,32 @@ export type DiagnoseResponse =
       blocking?: boolean;
     };
 
+/** 标签页 */
+export type Tab = {
+  id: string;
+  url: string;
+  title: string;
+  favicon?: string;
+  isActive: boolean;
+  isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  /** iframe DOM 元素，非活跃标签通过 CSS 隐藏 */
+  iframeElement: HTMLIFrameElement | null;
+  /** Scramjet 帧控制器（go/back/forward/reload） */
+  frameController: {
+    go: (url: string | URL) => void;
+    back: () => void;
+    forward: () => void;
+    reload: () => void;
+  } | null;
+};
+
 /** Toast 展示状态 */
 export type CompatibilityToastState = {
   visible: boolean;
+  /** 离场动画进行中，用于追加 .closing CSS 类 */
+  closing?: boolean;
   host: string;
   kind: string;
   message: string;

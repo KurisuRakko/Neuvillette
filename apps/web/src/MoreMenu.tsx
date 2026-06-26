@@ -1,0 +1,376 @@
+/**
+ * MoreMenu — 更多操作下拉菜单。
+ *
+ * 包含历史记录、收藏（与首页同步）、重新加载、设置。
+ * 使用 AnimatedSettingsLayer 的状态机模式（closing + setTimeout）。
+ * 菜单通过 createPortal 渲染到 document.body，避免被 topbar 的
+ * stacking context（position:relative + z-index）限制点击捕获范围。
+ */
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  Bookmark,
+  Clock,
+  MoreHorizontal,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
+import { domainLabel } from "./domainLabel";
+import { readAdvancedCompatibilityPreference } from "./uiPreferences";
+
+/** 历史记录条目 */
+export type HistoryEntry = {
+  url: string;
+  title: string;
+  visitedAt: number;
+};
+
+const HISTORY_STORAGE_KEY = "neuvillette_history";
+const MAX_HISTORY_ENTRIES = 50;
+
+/** 与首页同步的收藏快捷入口 */
+export const BOOKMARK_SHORTCUTS: ReadonlyArray<{
+  label: string;
+  url: string;
+  iconSrc: string;
+}> = [
+  {
+    label: "YouTube",
+    url: "https://www.youtube.com/",
+    iconSrc: "https://www.youtube.com/favicon.ico",
+  },
+  {
+    label: "X",
+    url: "https://x.com/",
+    iconSrc: "https://x.com/favicon.ico",
+  },
+  {
+    label: "ChatGPT",
+    url: "https://chatgpt.com/",
+    iconSrc: "https://chatgpt.com/favicon.ico",
+  },
+  {
+    label: "AO3",
+    url: "https://archiveofourown.org/",
+    iconSrc: "https://archiveofourown.org/favicon.ico",
+  },
+];
+
+// ─── History helpers ─────────────────────────────────────────────────
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readHistory(): HistoryEntry[] {
+  const storage = safeLocalStorage();
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e: unknown) =>
+        e &&
+        typeof e === "object" &&
+        typeof (e as HistoryEntry).url === "string" &&
+        typeof (e as HistoryEntry).visitedAt === "number"
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function writeHistoryEntry(url: string, title?: string): void {
+  const prefs = readAdvancedCompatibilityPreference();
+  if (!prefs.saveHistory) return;
+  const storage = safeLocalStorage();
+  if (!storage) return;
+  const history = readHistory();
+  // 移除同 URL 的旧条目（去重）
+  const filtered = history.filter((e) => e.url !== url);
+  filtered.unshift({
+    url,
+    title: title || domainLabel(url),
+    visitedAt: Date.now(),
+  });
+  // 限制条目数量
+  const trimmed = filtered.slice(0, MAX_HISTORY_ENTRIES);
+  try {
+    storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // localStorage 满了或被禁用，静默丢弃。
+  }
+}
+
+// ─── Component ────────────────────────────────────────────────────────
+
+const EXIT_DURATION_MS = 180;
+
+export function MoreMenu({
+  disabled,
+  onReload,
+  onNavigate,
+  onOpenSettings,
+}: {
+  disabled: boolean;
+  onReload: () => void;
+  onNavigate: (url: string) => void;
+  onOpenSettings: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [tab, setTab] = useState<"menu" | "history" | "bookmarks">("menu");
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
+  const closingTimerRef = useRef<number | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const close = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    setOpen(false);
+    closingTimerRef.current = window.setTimeout(() => {
+      setClosing(false);
+      setTab("menu");
+      closingTimerRef.current = null;
+    }, EXIT_DURATION_MS);
+  }, [closing]);
+
+  // 打开时加载历史记录；重新打开时重置关闭态
+  useEffect(() => {
+    if (!open) return;
+    setClosing(false);
+    if (closingTimerRef.current !== null) {
+      window.clearTimeout(closingTimerRef.current);
+      closingTimerRef.current = null;
+    }
+    setHistoryEntries(readHistory());
+  }, [open]);
+
+  // 点击外部关闭：scrim 作为全屏遮罩捕获背景点击。
+  // 由于 topbar 的 position:relative + z-index 可能创建独立层叠上下文导致 scrim
+  // 无法截获 topbar 区域的点击，因此同时使用 document mousedown 作为兜底。
+  // iframe 内点击不会冒泡到父文档，所以此方案不影响 iframe 内交互。
+
+  // mousedown 兜底关闭（处理 scrim 未覆盖的区域，如 topbar）
+  useEffect(() => {
+    if (!open || closing) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      // 点击面板内部 → 不关闭
+      if (menuRef.current?.contains(target)) return;
+      // 点击触发按钮 → 不关闭（由按钮自身的 onClick 处理 toggle）
+      if (triggerRef.current?.contains(target)) return;
+      close();
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [open, closing, close]);
+
+  // Escape 关闭
+  useEffect(() => {
+    if (!open || closing) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (tab !== "menu") {
+          setTab("menu");
+        } else {
+          close();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open, closing, tab, close]);
+
+  // 清理计时器
+  useEffect(() => {
+    return () => {
+      if (closingTimerRef.current !== null) {
+        window.clearTimeout(closingTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (!open && !closing) {
+    return (
+      <button
+        ref={triggerRef}
+        className="icon-button"
+        type="button"
+        title="更多"
+        aria-label="更多"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        <MoreHorizontal size={17} aria-hidden="true" />
+      </button>
+    );
+  }
+
+  const effectiveClosing = closing && !open;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        className="icon-button"
+        type="button"
+        title="更多"
+        aria-label="更多"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={close}
+      >
+        <MoreHorizontal size={17} aria-hidden="true" />
+      </button>
+
+      {createPortal(
+        <div
+          className={`more-menu-scrim${effectiveClosing ? " closing" : ""}`}
+          ref={menuRef}
+          role="menu"
+          aria-label="更多操作"
+          onClick={close}
+        >
+          <div
+            className={`more-menu-panel${effectiveClosing ? " closing" : ""}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {tab === "menu" && (
+            <>
+              <button
+                className="more-menu-item"
+                role="menuitem"
+                onClick={() => setTab("history")}
+              >
+                <Clock size={16} aria-hidden="true" />
+                <span>历史记录</span>
+              </button>
+              <button
+                className="more-menu-item"
+                role="menuitem"
+                onClick={() => setTab("bookmarks")}
+              >
+                <Bookmark size={16} aria-hidden="true" />
+                <span>收藏</span>
+              </button>
+              <button
+                className="more-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onReload();
+                  close();
+                }}
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+                <span>重新加载</span>
+              </button>
+              <div className="more-menu-divider" />
+              <button
+                className="more-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onOpenSettings();
+                  close();
+                }}
+              >
+                <Settings size={16} aria-hidden="true" />
+                <span>设置</span>
+              </button>
+            </>
+          )}
+
+          {tab === "history" && (
+            <>
+              <div className="more-menu-header">
+                <button
+                  className="more-menu-back"
+                  aria-label="返回更多菜单"
+                  onClick={() => setTab("menu")}
+                >
+                  ← 返回
+                </button>
+                <span>历史记录</span>
+              </div>
+              <div className="more-menu-scroll">
+                {historyEntries.length === 0 ? (
+                  <p className="more-menu-empty">暂无历史记录</p>
+                ) : (
+                  historyEntries.map((entry) => (
+                    <button
+                      key={`${entry.url}-${entry.visitedAt}`}
+                      className="more-menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        onNavigate(entry.url);
+                        close();
+                      }}
+                    >
+                      <span className="more-menu-item-domain">
+                        {domainLabel(entry.url)}
+                      </span>
+                      <span className="more-menu-item-url">{entry.url}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === "bookmarks" && (
+            <>
+              <div className="more-menu-header">
+                <button
+                  className="more-menu-back"
+                  aria-label="返回更多菜单"
+                  onClick={() => setTab("menu")}
+                >
+                  ← 返回
+                </button>
+                <span>收藏</span>
+              </div>
+              <div className="more-menu-scroll">
+                {BOOKMARK_SHORTCUTS.map((bm) => (
+                  <button
+                    key={bm.url}
+                    className="more-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      onNavigate(bm.url);
+                      close();
+                    }}
+                  >
+                    <img
+                      className="more-menu-favicon"
+                      src={bm.iconSrc}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                    />
+                    <span>{bm.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>,
+      document.body
+    )}
+    </>
+  );
+}

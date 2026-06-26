@@ -64,6 +64,65 @@ export function severityForStatus(status: number): CompatibilityWarning["severit
   return "warning";
 }
 
+/** 将预检风险码映射到严重程度。
+ * frame_blocked / csp_frame_ancestors 降级为 info，
+ * 因为代理的传输层（Service Worker + Bare 响应过滤）会自动剥离这些头。 */
+export function severityForPreflightRiskCode(
+  code: string
+): CompatibilityWarning["severity"] {
+  switch (code) {
+    case "frame_blocked":
+    case "csp_frame_ancestors":
+      return "info";
+    case "cloudflare_challenge":
+    case "akamai_bot_manager":
+    case "imperva_incapsula":
+    case "datadome_challenge":
+    case "perimeterx_challenge":
+    case "f5_shape_challenge":
+    case "hcaptcha_challenge":
+    case "recaptcha_challenge":
+    case "turnstile_challenge":
+    case "sucuri_waf":
+    case "cloudfront_waf":
+    case "fastly_waf":
+    case "barracuda_waf":
+    case "generic_waf":
+    case "google_cloud_armor":
+    case "azure_waf":
+    case "aws_waf":
+    case "radware_waf":
+    case "fortinet_waf":
+    case "citrix_waf":
+    case "distil_waf":
+    case "shieldsquare_waf":
+    case "kasada_challenge":
+    case "arkose_challenge":
+    case "geetest_challenge":
+    case "netacea_waf":
+    case "stackpath_waf":
+    case "alibaba_waf":
+    case "tencent_waf":
+    case "access_denied":
+    case "login_required":
+    case "legal_or_region_block":
+    case "rate_limited":
+    case "security_level_unsupported":
+      return "error";
+    case "media_limit":
+    case "upstream_error":
+    case "cloudflare_ssl_handshake_failed":
+    case "timeout":
+    case "dns_failure":
+    case "tls_error":
+    case "preflight_failed":
+    case "empty_page":
+      return "warning";
+    default:
+      return "info";
+  }
+}
+
 const COMPAT_MESSAGE_PREFIX = "兼容提示：";
 
 /**
@@ -79,8 +138,33 @@ export function mapPreflightRiskCodeToKind(
     case "akamai_bot_manager":
     case "imperva_incapsula":
     case "datadome_challenge":
+    case "perimeterx_challenge":
+    case "f5_shape_challenge":
+    case "sucuri_waf":
+    case "cloudfront_waf":
+    case "fastly_waf":
+    case "barracuda_waf":
+    case "generic_waf":
+    // 新增 WAF/CDN 产品
+    case "google_cloud_armor":
+    case "azure_waf":
+    case "aws_waf":
+    case "radware_waf":
+    case "fortinet_waf":
+    case "citrix_waf":
+    case "distil_waf":
+    case "shieldsquare_waf":
+    case "kasada_challenge":
+    case "netacea_waf":
+    case "stackpath_waf":
+    case "alibaba_waf":
+    case "tencent_waf":
       return "bot_protection";
     case "hcaptcha_challenge":
+    case "recaptcha_challenge":
+    case "turnstile_challenge":
+    case "arkose_challenge":
+    case "geetest_challenge":
       return "captcha";
     case "rate_limited":
       return "rate_limited";
@@ -91,6 +175,8 @@ export function mapPreflightRiskCodeToKind(
     case "cloudflare_ssl_handshake_failed":
     case "upstream_error":
       return "server_error";
+    case "tls_error":
+      return "network_error";
     case "frame_blocked":
       return "frame_blocked";
     case "csp_frame_ancestors":
@@ -104,6 +190,10 @@ export function mapPreflightRiskCodeToKind(
     case "empty_page":
       return "empty_page";
     case "preflight_failed":
+      return "network_error";
+    case "timeout":
+      return "network_error";
+    case "dns_failure":
       return "network_error";
     default:
       return "unknown";

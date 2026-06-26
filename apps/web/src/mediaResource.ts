@@ -16,6 +16,7 @@ import type { SiteProfile } from "./siteProfiles";
 /** 通用媒体文件扩展名 */
 const GENERIC_MEDIA_EXTENSIONS = [
 	"mp4", "webm", "ogv", "mov", "m4v",
+	"3g2", "3gp", "f4a", "f4v", "flv", "mka", "mkv",
 	"mp3", "aac", "flac", "oga", "ogg", "opus", "wav", "weba",
 	"m3u8", "mpd", "m4s", "ts", "vtt",
 ];
@@ -23,13 +24,18 @@ const GENERIC_MEDIA_EXTENSIONS = [
 /** 路径关键词（匹配 DASH/HLS/视频分段等模式） */
 const MEDIA_PATH_KEYWORDS = [
 	"videoplayback",
-	"manifest",
 	"dash",
 	"hls",
 	"segment",
 	"fragment",
 	"init-",
 	"range/",
+];
+
+/** manifest 只有出现在流媒体上下文时才按媒体处理，避免误伤 PWA/site manifest。 */
+const MEDIA_MANIFEST_PATTERNS = [
+	/(^|\/)(?:dash|hls|video|audio|stream|playlist)[^/]*manifest(?:\/|$|\.)/,
+	/(^|\/)manifest(?:\/|$|\.).*(?:dash|hls|video|audio|stream|playlist)/,
 ];
 
 /**
@@ -53,6 +59,13 @@ export function isMediaResourceUrl(
 	// 通过已知媒体路径关键词判断（YouTube videoplayback、DASH manifest 等）
 	for (const keyword of MEDIA_PATH_KEYWORDS) {
 		if (pathname.includes(keyword) || search.includes(keyword)) return true;
+	}
+
+	if (
+		MEDIA_MANIFEST_PATTERNS.some((pattern) => pattern.test(pathname)) ||
+		MEDIA_MANIFEST_PATTERNS.some((pattern) => pattern.test(search))
+	) {
+		return true;
 	}
 
 	// 通过扩展名判断

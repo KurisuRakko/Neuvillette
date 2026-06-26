@@ -16,6 +16,8 @@ export const UI_PREFERENCE_STORAGE_KEYS = [
 export type ThemeMode = "system" | "light" | "dark";
 export type AcceptLanguageMode = "browser" | "zh-CN" | "en-US" | "none";
 export type ServiceWorkerCompatibilityMode = "compat-stub" | "strict-hide";
+export type RequestTimeoutMode = "default" | "15s" | "30s" | "60s" | "120s";
+export type SearchEngineMode = "ddg-lite" | "google";
 
 export type AdvancedCompatibilityPreferences = {
   /** 兼容优先默认允许 WebRTC；需要隐私时再手动屏蔽。 */
@@ -35,11 +37,24 @@ export type AdvancedCompatibilityPreferences = {
   webSocketProxy: boolean;
   cloudflareRetry: boolean;
   navigationPreflight: boolean;
+  /** 减少 UI 动画，提升性能和可访问性 */
+  reducedMotion: boolean;
+  /** 代理请求超时时间 */
+  requestTimeout: RequestTimeoutMode;
+  /** 保存导航历史记录，关闭后不记录访问过的页面 */
+  saveHistory: boolean;
+  /** 地址栏默认搜索引擎 */
+  searchEngine: SearchEngineMode;
 };
 
 export type FloatingControlPosition = {
   x: number;
   y: number;
+};
+
+export type FloatingControlSize = {
+  width: number;
+  height: number;
 };
 
 export type ViewportSize = {
@@ -49,8 +64,20 @@ export type ViewportSize = {
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const floatingControlSize = 48;
+const floatingControlDimensions: FloatingControlSize = {
+  width: 148,
+  height: 44
+};
 const floatingControlMargin = 12;
+
+function normalizeControlSize(
+  controlSize: number | FloatingControlSize
+): FloatingControlSize {
+  if (typeof controlSize === "number") {
+    return { width: controlSize, height: controlSize };
+  }
+  return controlSize;
+}
 
 export const DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES:
   AdvancedCompatibilityPreferences = {
@@ -68,7 +95,11 @@ export const DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES:
     mediaRangeHeaders: true,
     webSocketProxy: true,
     cloudflareRetry: true,
-    navigationPreflight: false
+    navigationPreflight: false,
+    reducedMotion: false,
+    requestTimeout: "default",
+    saveHistory: true,
+    searchEngine: "ddg-lite",
   };
 
 function safeLocalStorage(): Storage | null {
@@ -110,6 +141,22 @@ function normalizeServiceWorkerMode(
   return value === "compat-stub" || value === "strict-hide"
     ? value
     : DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.serviceWorkerMode;
+}
+
+function normalizeRequestTimeoutMode(value: unknown): RequestTimeoutMode {
+  return value === "default" ||
+    value === "15s" ||
+    value === "30s" ||
+    value === "60s" ||
+    value === "120s"
+    ? value
+    : DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.requestTimeout;
+}
+
+function normalizeSearchEngineMode(value: unknown): SearchEngineMode {
+  return value === "ddg-lite" || value === "google"
+    ? value
+    : DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.searchEngine;
 }
 
 export function normalizeAdvancedCompatibilityPreferences(
@@ -157,7 +204,14 @@ export function normalizeAdvancedCompatibilityPreferences(
     navigationPreflight: normalizeBoolean(
       value.navigationPreflight,
       defaults.navigationPreflight
-    )
+    ),
+    reducedMotion: normalizeBoolean(
+      value.reducedMotion,
+      defaults.reducedMotion
+    ),
+    requestTimeout: normalizeRequestTimeoutMode(value.requestTimeout),
+    saveHistory: normalizeBoolean(value.saveHistory, defaults.saveHistory),
+    searchEngine: normalizeSearchEngineMode(value.searchEngine),
   };
 }
 
@@ -255,14 +309,15 @@ export function writeFloatingControlPositionPreference(
 
 export function defaultFloatingControlPosition(
   viewport: ViewportSize,
-  controlSize = floatingControlSize,
+  controlSize: number | FloatingControlSize = floatingControlDimensions,
   margin = floatingControlMargin
 ): FloatingControlPosition {
+  const { width } = normalizeControlSize(controlSize);
   return clampFloatingControlPosition(
     {
-      x: viewport.width - controlSize - margin,
-      // 默认停在右上角，避免收起后还要到窗口底部找展开入口。
-      y: margin
+      x: viewport.width - width - margin,
+      // 默认停在右上但向下偏移，避免覆盖常见站点顶栏登录/注册按钮。
+      y: 64
     },
     viewport,
     controlSize,
@@ -273,11 +328,12 @@ export function defaultFloatingControlPosition(
 export function clampFloatingControlPosition(
   position: FloatingControlPosition,
   viewport: ViewportSize,
-  controlSize = floatingControlSize,
+  controlSize: number | FloatingControlSize = floatingControlDimensions,
   margin = floatingControlMargin
 ): FloatingControlPosition {
-  const maxX = Math.max(margin, viewport.width - controlSize - margin);
-  const maxY = Math.max(margin, viewport.height - controlSize - margin);
+  const { width, height } = normalizeControlSize(controlSize);
+  const maxX = Math.max(margin, viewport.width - width - margin);
+  const maxY = Math.max(margin, viewport.height - height - margin);
 
   return {
     x: clamp(position.x, margin, maxX),

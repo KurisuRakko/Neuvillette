@@ -13,7 +13,14 @@ import {
   MEDIA_PRESERVE_REQUEST_HEADERS,
   isMediaPreservedResponseHeader,
 } from "../src/mediaResource";
-import { YOUTUBE_PROFILE, X_PROFILE } from "../src/siteProfiles";
+import {
+  YOUTUBE_PROFILE,
+  X_PROFILE,
+  REDDIT_PROFILE,
+  INSTAGRAM_PROFILE,
+  FACEBOOK_PROFILE,
+  GITHUB_PROFILE,
+} from "../src/siteProfiles";
 
 describe("mediaResource", () => {
   describe("isMediaResourceUrl", () => {
@@ -77,6 +84,24 @@ describe("mediaResource", () => {
       expect(isMediaResourceUrl("https://example.com/api/videoplayback")).toBe(true);
     });
 
+    it("identifies media manifests only in streaming context", () => {
+      expect(isMediaResourceUrl("https://cdn.example.com/dash/manifest")).toBe(true);
+      expect(isMediaResourceUrl("https://cdn.example.com/hls/playlist.manifest")).toBe(true);
+      expect(isMediaResourceUrl("https://app.example.com/site.webmanifest")).toBe(false);
+      expect(isMediaResourceUrl("https://api.example.com/manifest.json")).toBe(false);
+    });
+
+    it("identifies additional common container formats", () => {
+      expect(isMediaResourceUrl("https://media.example.com/archive.mkv")).toBe(true);
+      expect(isMediaResourceUrl("https://media.example.com/clip.flv")).toBe(true);
+      expect(isMediaResourceUrl("https://media.example.com/mobile.3gp")).toBe(true);
+    });
+
+    it("identifies VTT subtitle tracks as media resources", () => {
+      expect(isMediaResourceUrl("https://example.com/subtitles.vtt")).toBe(true);
+      expect(isMediaResourceUrl("https://example.com/tracks/en.vtt")).toBe(true);
+    });
+
     it("rejects regular HTML pages", () => {
       expect(isMediaResourceUrl("https://www.youtube.com/watch?v=abc")).toBe(false);
       expect(isMediaResourceUrl("https://twitter.com/user/status/123")).toBe(false);
@@ -93,6 +118,35 @@ describe("mediaResource", () => {
       expect(isMediaResourceUrl("https://example.com/photo.jpg")).toBe(false);
     });
 
+    it("rejects image/static CDN URLs that are not pure media domains", () => {
+      // preview.redd.it is an image preview CDN, not pure media
+      expect(
+        isMediaResourceUrl("https://preview.redd.it/abc123.png", REDDIT_PROFILE)
+      ).toBe(false);
+      expect(
+        isMediaResourceUrl("https://preview.redd.it/abc123.jpg", REDDIT_PROFILE)
+      ).toBe(false);
+      // cdninstagram.com is a general image/video CDN
+      expect(
+        isMediaResourceUrl("https://scontent.cdninstagram.com/photo.jpg", INSTAGRAM_PROFILE)
+      ).toBe(false);
+      // fbcdn.net is a general static CDN
+      expect(
+        isMediaResourceUrl("https://scontent.fbcdn.net/script.js", FACEBOOK_PROFILE)
+      ).toBe(false);
+    });
+
+    it("still identifies real video on pure media CDN domains", () => {
+      // v.redd.it is a pure video upload CDN
+      expect(
+        isMediaResourceUrl("https://v.redd.it/abc123/DASH_720.mp4", REDDIT_PROFILE)
+      ).toBe(true);
+      // googlevideo.com is pure video CDN
+      expect(
+        isMediaResourceUrl("https://r1.googlevideo.com/videoplayback", YOUTUBE_PROFILE)
+      ).toBe(true);
+    });
+
     it("rejects empty/invalid URLs", () => {
       expect(isMediaResourceUrl("")).toBe(false);
       expect(isMediaResourceUrl("not-a-url")).toBe(false);
@@ -100,6 +154,43 @@ describe("mediaResource", () => {
 
     it("identifies init segment files", () => {
       expect(isMediaResourceUrl("https://example.com/init-0.m4s")).toBe(true);
+    });
+
+    // -- 不误判：wasm / json / PWA manifest --
+
+    it("does not misidentify wasm as media", () => {
+      expect(isMediaResourceUrl("https://example.com/app.wasm")).toBe(false);
+      expect(isMediaResourceUrl("https://cdn.example.com/pkg/module.wasm")).toBe(false);
+    });
+
+    it("does not misidentify JSON as media", () => {
+      expect(isMediaResourceUrl("https://api.example.com/data.json")).toBe(false);
+      expect(isMediaResourceUrl("https://example.com/package.json")).toBe(false);
+      expect(isMediaResourceUrl("https://example.com/config.json")).toBe(false);
+    });
+
+    it("does not misidentify PWA manifest as media", () => {
+      expect(isMediaResourceUrl("https://app.example.com/manifest.webmanifest")).toBe(false);
+      expect(isMediaResourceUrl("https://app.example.com/site.webmanifest")).toBe(false);
+      expect(isMediaResourceUrl("https://app.example.com/manifest.json")).toBe(false);
+    });
+
+    // -- 流媒体路径关键词 --
+
+    it("identifies fragment and segment path keywords", () => {
+      expect(isMediaResourceUrl("https://cdn.example.com/video/fragment-5")).toBe(true);
+      expect(isMediaResourceUrl("https://cdn.example.com/video/segment/0")).toBe(true);
+    });
+
+    it("identifies init segment path keyword", () => {
+      expect(isMediaResourceUrl("https://cdn.example.com/init-segment")).toBe(true);
+    });
+
+    // -- 非流媒体 manifest 不误判 --
+
+    it("does not misidentify non-streaming manifest paths", () => {
+      expect(isMediaResourceUrl("https://example.com/app.webmanifest")).toBe(false);
+      expect(isMediaResourceUrl("https://cdn.example.com/static/manifest")).toBe(false);
     });
   });
 
@@ -119,12 +210,36 @@ describe("mediaResource", () => {
       ).toBe(true);
     });
 
+    it("matches Reddit API paths", () => {
+      expect(
+        isApiResourceUrl("https://www.reddit.com/api/v1/me", REDDIT_PROFILE)
+      ).toBe(true);
+      expect(
+        isApiResourceUrl("https://www.reddit.com/svc/shreddit/feed", REDDIT_PROFILE)
+      ).toBe(true);
+    });
+
+    it("matches GitHub API paths", () => {
+      expect(
+        isApiResourceUrl("https://github.com/api/v3/repos/owner/repo", GITHUB_PROFILE)
+      ).toBe(true);
+      expect(
+        isApiResourceUrl("https://api.github.com/api/", GITHUB_PROFILE)
+      ).toBe(true);
+    });
+
     it("rejects non-API paths", () => {
       expect(
         isApiResourceUrl("https://x.com/home", X_PROFILE)
       ).toBe(false);
       expect(
         isApiResourceUrl("https://www.youtube.com/watch?v=abc", YOUTUBE_PROFILE)
+      ).toBe(false);
+      expect(
+        isApiResourceUrl("https://www.reddit.com/r/all", REDDIT_PROFILE)
+      ).toBe(false);
+      expect(
+        isApiResourceUrl("https://github.com/owner/repo", GITHUB_PROFILE)
       ).toBe(false);
     });
 
@@ -178,5 +293,4 @@ describe("mediaResource", () => {
       expect(isMediaPreservedResponseHeader("content-security-policy")).toBe(false);
     });
   });
-
 });

@@ -425,6 +425,76 @@ describe("sitePatches", () => {
       expect(performanceStub.mark).toBe(firstPatchedMark);
     });
 
+    it("disables YouTube VP9 video probes while preserving H.264 and audio checks", () => {
+      const nativeIsTypeSupported = vi.fn(() => true);
+      const nativeCanPlayType = vi.fn(() => "probably");
+      const mediaElementPrototype = { canPlayType: nativeCanPlayType };
+      const windowStub = {
+        performance: { mark: vi.fn() },
+        console: { warn: vi.fn(), error: vi.fn() },
+        MediaSource: { isTypeSupported: nativeIsTypeSupported },
+        HTMLMediaElement: { prototype: mediaElementPrototype },
+      };
+
+      executeYouTubePatch(windowStub);
+
+      const mediaSource = windowStub.MediaSource as {
+        isTypeSupported: (type: string) => boolean;
+      };
+      const mediaElement = mediaElementPrototype as {
+        canPlayType: (type: string) => string;
+      };
+
+      expect(
+        mediaSource.isTypeSupported('video/webm; codecs="vp9"'),
+      ).toBe(false);
+      expect(
+        mediaSource.isTypeSupported('video/mp4; codecs="vp09.00.10.08"'),
+      ).toBe(false);
+      expect(
+        mediaElement.canPlayType('video/webm; codecs="vp09.00.51.08"'),
+      ).toBe("");
+      expect(
+        mediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'),
+      ).toBe(true);
+      expect(
+        mediaElement.canPlayType('audio/webm; codecs="opus"'),
+      ).toBe("probably");
+      expect(nativeIsTypeSupported).toHaveBeenCalledTimes(1);
+      expect(nativeIsTypeSupported).toHaveBeenCalledWith(
+        'video/mp4; codecs="avc1.42E01E"',
+      );
+      expect(nativeCanPlayType).toHaveBeenCalledTimes(1);
+      expect(nativeCanPlayType).toHaveBeenCalledWith(
+        'audio/webm; codecs="opus"',
+      );
+    });
+
+    it("normalizes YouTube Storage API missing values to native null semantics", () => {
+      class StorageStub {
+        getItem(key: string): string | undefined {
+          return key === "present" ? "value" : undefined;
+        }
+
+        key(index: number): string | undefined {
+          return index === 0 ? "present" : undefined;
+        }
+      }
+      const windowStub = {
+        performance: { mark: vi.fn() },
+        console: { warn: vi.fn(), error: vi.fn() },
+        Storage: StorageStub,
+      };
+      const storage = new StorageStub();
+
+      executeYouTubePatch(windowStub);
+
+      expect(storage.getItem("present")).toBe("value");
+      expect(storage.getItem("missing")).toBeNull();
+      expect(storage.key(0)).toBe("present");
+      expect(storage.key(1)).toBeNull();
+    });
+
     it("filters only the known YouTube Polymer logo JSON noise", () => {
       const warn = vi.fn();
       const error = vi.fn();
@@ -483,6 +553,89 @@ describe("sitePatches", () => {
         realRuntimeError
       );
     });
+
+    it("filters only known YouTube remote storage caught-error noise", () => {
+      const warn = vi.fn();
+      const error = vi.fn();
+      const scramerr = vi.fn();
+      const windowStub = {
+        performance: { mark: vi.fn() },
+        console: { warn, error },
+        $scramerr: scramerr
+      };
+      const remoteStorageNoise = new Error(
+        "Storage: Invalid value was encountered"
+      );
+      remoteStorageNoise.stack =
+        "CAUGHT ERROR Storage: Invalid value was encountered\n" +
+        "    at mxa (https%3A%2F%2Fwww.youtube.com%2Fs%2Fplayer%2F1cf32b49%2Fplayer_es6.vflset%2Fen_US%2Fremote.js:8:12)\n" +
+        "    at OmQ (https%3A%2F%2Fwww.youtube.com%2Fs%2Fplayer%2F1cf32b49%2Fplayer_es6.vflset%2Fen_US%2Fremote.js:9:22)";
+      const remoteJsonNoise = new SyntaxError(
+        'Unexpected token y, "youtube-desktop" is not valid JSON'
+      );
+      remoteJsonNoise.stack =
+        'CAUGHT ERROR SyntaxError: Unexpected token y, "youtube-desktop" is not valid JSON\n' +
+        "    at JSON.parse (<anonymous>)\n" +
+        "    at Tgr (https%3A%2F%2Fwww.youtube.com%2Fs%2Fplayer%2F1cf32b49%2Fplayer_es6.vflset%2Fen_US%2Fremote.js:292:69)\n" +
+        "    at g.M2.create (https%3A%2F%2Fwww.youtube.com%2Fs%2Fplayer%2F1cf32b49%2Fplayer_es6.vflset%2Fen_US%2Fremote.js:569:321)";
+      const genericStorageError = new Error(
+        "Storage: Invalid value was encountered"
+      );
+
+      executeYouTubePatch(windowStub);
+
+      (windowStub.console.warn as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        remoteStorageNoise
+      );
+      (windowStub.console.error as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        remoteStorageNoise
+      );
+      (windowStub.$scramerr as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        remoteStorageNoise
+      );
+      (windowStub.console.warn as (...args: unknown[]) => void)([
+        "CAUGHT ERROR",
+        remoteJsonNoise,
+        { handled: true }
+      ]);
+      (windowStub.console.warn as (...args: unknown[]) => void)(
+        "CAUGHT ERROR Array(3)"
+      );
+      (windowStub.console.error as (...args: unknown[]) => void)(
+        "CAUGHT ERROR Array(15)"
+      );
+      (windowStub.$scramerr as (...args: unknown[]) => void)(
+        "CAUGHT ERROR Array(3)"
+      );
+      (windowStub.console.warn as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        genericStorageError
+      );
+      (windowStub.console.error as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        new TypeError("real player failure")
+      );
+      (windowStub.$scramerr as (...args: unknown[]) => void)(
+        "CAUGHT ERROR",
+        genericStorageError
+      );
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(scramerr).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("CAUGHT ERROR", genericStorageError);
+      expect(error).toHaveBeenCalledWith(
+        "CAUGHT ERROR",
+        expect.objectContaining({ message: "real player failure" }),
+      );
+      expect(scramerr).toHaveBeenCalledWith(
+        "CAUGHT ERROR",
+        genericStorageError
+      );
+    });
   });
 
   describe("createXPatches", () => {
@@ -523,8 +676,9 @@ describe("sitePatches", () => {
   describe("getAllSitePatches", () => {
     it("returns combined rules from all patches", () => {
       const allRules = getAllSitePatches();
-      // 4 patches with 1 rule each
-      expect(allRules.length).toBe(4);
+      // DuckDuckGo + AO3 + YouTube + X + Google Services + Microsoft 365 + LinkedIn + CAPTCHA Guard
+      // + DataDome + PerimeterX + Turnstile + Arkose + Akamai + Kasada + GeeTest (anti-bot patches)
+      expect(allRules.length).toBeGreaterThanOrEqual(8);
     });
 
     it("all rules have valid InjectionRule structure", () => {

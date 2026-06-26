@@ -11,6 +11,21 @@ export type PriestessConfig = {
   refreshSkewSeconds: number;
 };
 
+export type ProxyPathsConfig = {
+  /** Bare 会话传输路径前缀（含 JWT token） */
+  bareSessionPrefix: string;
+  /** Bare 直连路径前缀（Cookie 鉴权） */
+  barePrefix: string;
+  /** Service Worker 脚本路径 */
+  swPath: string;
+  /** Scramjet 静态资源路径前缀 */
+  scramPrefix: string;
+  /** Scramjet Controller 静态资源路径前缀 */
+  controllerPrefix: string;
+  /** Bare Transport 静态资源路径前缀 */
+  bareTransportPrefix: string;
+};
+
 export type AppConfig = {
   nodeEnv: "development" | "test" | "production";
   host: string;
@@ -24,6 +39,9 @@ export type AppConfig = {
   proxySecurityBlockedHosts: string[];
   webDistDir: string;
   priestess: PriestessConfig;
+  paths: ProxyPathsConfig;
+  /** 为 HTML 响应注入 COEP/COOP 跨源隔离头（默认开启） */
+  injectIsolationHeaders: boolean;
 };
 
 /** 兼容性建议动作 */

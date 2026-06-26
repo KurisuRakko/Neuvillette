@@ -1,13 +1,14 @@
-import type * as ScramjetExports from "@mercuryworkshop/scramjet";
-import type { ScramjetConfig } from "@mercuryworkshop/scramjet";
 import type * as ControllerExports from "@mercuryworkshop/scramjet-controller";
-import type {
-  Config as ControllerConfig,
-  Frame
-} from "@mercuryworkshop/scramjet-controller";
+import type { Frame } from "@mercuryworkshop/scramjet-controller";
 import { formatCompatibilityMessage, type CompatibilityIssue } from "./compatibility";
+import {
+  getOrCreateController,
+  type SharedController,
+  type ScramjetControllerRuntime,
+} from "./multiFrameController";
 import { createDomSanitizerPlugin } from "./plugins/domSanitizer";
 import { createDynamicContentPlugin } from "./plugins/dynamicContent";
+import { createEnvironmentNormalizerPlugin } from "./plugins/environmentNormalizer";
 import { createFingerprintGuardPlugin } from "./plugins/fingerprintGuard";
 import { createScriptInjectorPlugin } from "./plugins/scriptInjector";
 import { getAllSitePatches } from "./plugins/sitePatches";
@@ -17,8 +18,6 @@ import {
   isDuckDuckGoLiteSearchUrl,
   isLimitedCompatibilityUrl,
 } from "./proxyUi";
-import { createAuthenticatedTransport } from "./scramjetTransport";
-import { SITE_PROFILES } from "./siteProfiles";
 import {
   DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
   normalizeAdvancedCompatibilityPreferences,
@@ -33,107 +32,9 @@ export type NeuvilletteScramjetFrame = {
   reload: () => void;
 };
 
-type ScramjetRuntime = Pick<
-  typeof ScramjetExports,
-  "defaultConfig" | "versionInfo"
->;
-type ScramjetControllerRuntime = Pick<
-  typeof ControllerExports,
-  "Controller" | "ManagedPlugin"
->;
 type ShellNavigateHandler = (url: string) => void;
 
-const proxyPrefix = "/proxy/";
-const bareTransportTimeoutMs = 8_000;
-const runtimeScriptTimeoutMs = 8_000;
-
-/**
- * 站点兼容性分组 —— 按域名模式为不同类型的站点提供一致的 Scramjet 标志。
- * 某些站点在代理内需要特殊处理（如更宽松的错误处理、更多的 URL 重写策略）。
- */
-
-// Google 家族：Google 搜索、YouTube、Gstatic CDN、reCAPTCHA
-const googleSitePattern =
-  "(^|\\.)((youtube|google|gstatic|googleapis|googleusercontent|googletagmanager|googletagservices|google-analytics)\\.com|recaptcha\\.net|g\\.co|youtu\\.be)$";
-
-// Microsoft 家族：Microsoft、Office 365、Bing、Outlook、GitHub、LinkedIn
-const microsoftSitePattern =
-  "(^|\\.)((microsoft|office|office365|live|bing|msn|outlook|azure|github|linkedin|sharepoint|onedrive|skype|xbox)\\.com|github\\.io|githubassets\\.com)$";
-
-// Meta 家族：Facebook、Instagram、WhatsApp、Threads
-const metaSitePattern =
-  "(^|\\.)((facebook|fbcdn|instagram|meta|whatsapp|threads|messenger|oculus)\\.(com|net)|fb\\.com|fb\\.me)$";
-
-// 社交媒体 / 大型平台
-const socialLargePattern =
-  "(^|\\.)((twitter|x\\.com|twimg|reddit|redditmedia|redd\\.it|discord|discordapp|discordcdn|tiktok|pinterest|pinimg|snapchat|telegram|t\\.me)\\.(com|net|org)|twitch\\.tv)$";
-
-// CDN / 静态资源托管 —— 这些域通常只提供静态文件，不需要完整 DOM 重写
-const cdnStaticPattern =
-  "(^|\\.)((cloudflare|akamai|akamaiedge|akamaihd|fastly|cloudfront|cdn77|cdnjs|jsdelivr|unpkg)\\.(com|net|org))$";
-
-const loadedRuntimeScripts = new Map<string, Promise<void>>();
-
-declare global {
-  interface Window {
-    $scramjet?: ScramjetRuntime;
-    $scramjetController?: ScramjetControllerRuntime;
-  }
-}
-
-function loadClassicScript(src: string): Promise<void> {
-  const absoluteSrc = new URL(src, window.location.origin).href;
-  const existing = loadedRuntimeScripts.get(absoluteSrc);
-  if (existing) return existing;
-
-  const promise = new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    const timeout = window.setTimeout(() => {
-      script.remove();
-      reject(new Error(`Scramjet runtime load timed out: ${src}`));
-    }, runtimeScriptTimeoutMs);
-
-    script.src = absoluteSrc;
-    script.async = true;
-    script.onload = () => {
-      window.clearTimeout(timeout);
-      resolve();
-    };
-    script.onerror = () => {
-      window.clearTimeout(timeout);
-      script.remove();
-      reject(new Error(`Scramjet runtime failed to load: ${src}`));
-    };
-    document.head.append(script);
-  });
-
-  loadedRuntimeScripts.set(absoluteSrc, promise);
-  return promise;
-}
-
-async function loadScramjetRuntime(): Promise<{
-  scramjet: ScramjetRuntime;
-  controller: ScramjetControllerRuntime;
-}> {
-  if (!window.$scramjet) {
-    await loadClassicScript("/scram/scramjet_bundled.js");
-  }
-  if (!window.$scramjet) {
-    throw new Error("Scramjet runtime did not expose $scramjet");
-  }
-
-  if (!window.$scramjetController) {
-    await loadClassicScript("/controller/controller.api.js");
-  }
-  if (!window.$scramjetController) {
-    throw new Error("Scramjet controller did not expose $scramjetController");
-  }
-
-  return {
-    scramjet: window.$scramjet,
-    controller: window.$scramjetController
-  };
-}
+// ─── Plugin factories ───────────────────────────────────────────────
 
 function createUrlWatcherPlugin(
   ManagedPlugin: ScramjetControllerRuntime["ManagedPlugin"],
@@ -157,6 +58,46 @@ function createUrlWatcherPlugin(
           if (typeof props?.url === "string") onUrlChange(props.url);
         });
         context.window.addEventListener("hashchange", notify, { capture: true });
+
+        // ── 页面标题监听：MutationObserver + 轮询兜底 ──────────────
+        let lastTitle = context.window.document.title;
+        const reportTitle = () => {
+          const current = context.window.document.title;
+          if (current && current !== lastTitle) {
+            lastTitle = current;
+            context.window.parent.postMessage(
+              { type: "neuvillette:titlechange", title: current },
+              "*"
+            );
+          }
+        };
+
+        // 初始上报
+        if (lastTitle) {
+          context.window.parent.postMessage(
+            { type: "neuvillette:titlechange", title: lastTitle },
+            "*"
+          );
+        }
+
+        // MutationObserver 监听 <title> 元素变更
+        const titleEl = context.window.document.querySelector("title");
+        if (titleEl) {
+          const titleObserver = new context.window.MutationObserver(reportTitle);
+          titleObserver.observe(titleEl, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+        }
+
+        // 定时轮询兜底：SPA 动态创建 title 元素或异步赋值
+        const titleInterval = context.window.setInterval(reportTitle, 2000);
+
+        // 页面卸载时清理
+        context.window.addEventListener("beforeunload", () => {
+          context.window.clearInterval(titleInterval);
+        }, { once: true });
       });
     }
   })();
@@ -221,13 +162,13 @@ function friendlyAlertMessage(message: unknown): string {
   }
   if (/captcha|verify|challenge|robot|automated|unusual.*traffic/i.test(text)) {
     return formatCompatibilityMessage({
-      kind: "captcha", message: "目标站点正在进行人机验证，代理内可能无法通过，可尝试直接打开",
+      kind: "captcha", message: "目标站点正在进行人机验证，代理内无法保证完成验证，请直接打开目标站点",
       url: "", source: "dom",
     });
   }
   if (/security|blocked|denied|forbidden|firewall|waf/i.test(text)) {
     return formatCompatibilityMessage({
-      kind: "bot_protection", message: "目标站点正在阻止代理访问，可能被安全策略或WAF拦截",
+      kind: "bot_protection", message: "目标站点正在阻止代理访问，代理内无法保证继续访问，请直接打开目标站点",
       url: "", source: "dom",
     });
   }
@@ -250,12 +191,10 @@ function createAlertGuardPlugin(
         const nativeAlert = context.window.alert.bind(context.window);
         context.window.alert = (message?: unknown) => {
           const currentUrl = context.client.url.href;
-          // Google 风控页会反复 alert，转成应用状态，避免打断用户操作。
           if (isLimitedCompatibilityUrl(currentUrl) || /recaptcha/i.test(String(message))) {
             onError(friendlyAlertMessage(message));
             return;
           }
-
           nativeAlert(String(message ?? ""));
         };
       });
@@ -265,7 +204,6 @@ function createAlertGuardPlugin(
 
 function hasVisibleSurface(document: Document, text: string): boolean {
   if (text.length >= 12) return true;
-
   return Boolean(
     document.querySelector(
       "a,button,input,textarea,select,img,svg,canvas,video,main,article"
@@ -287,58 +225,52 @@ function detectCompatibilityWarning(
     lowerText.includes("unfortunately, bots use duckduckgo too") ||
     lowerText.includes("please complete the following challenge")
   ) {
-    return "DuckDuckGo 正在要求人机验证，代理内可能无法继续搜索，可稍后重试或直接打开";
+    return "DuckDuckGo 正在要求人机验证，代理内无法保证继续搜索，请直接打开目标站点或稍后再试";
   }
 
-  // hCaptcha 验证检测
   if (
     document.querySelector('.h-captcha, iframe[src*="hcaptcha.com"], iframe[src*="hcaptcha"]') ||
     lowerText.includes("hcaptcha") ||
     lowerText.includes("verify you are a human")
   ) {
-    return "目标站点正在使用 hCaptcha 人机验证，代理内可能无法完成挑战，可尝试直接打开";
+    return "目标站点正在使用 hCaptcha 人机验证，代理内无法保证完成验证，请直接打开目标站点";
   }
 
-  // PerimeterX / HUMAN Security bot 检测
   if (
     lowerText.includes("press & hold to confirm") ||
     document.querySelector('script[src*="/px.js"], script[src*="perimeterx"]')
   ) {
-    return "目标站点正在进行自动化访问检测，代理内可能被拦截";
+    return "目标站点正在进行访问验证或访问控制，代理内无法保证继续访问，请直接打开目标站点";
   }
 
-  // Akamai Bot Manager 页面级检测
   if (
     document.querySelector('script[src*="/akamai/"]') ||
     lowerText.includes("akamai") && (lowerText.includes("bot") || lowerText.includes("challenge"))
   ) {
-    return "目标站点正在使用 Akamai 防护进行机器人检测，代理内可能受限";
+    return "目标站点正在使用 Akamai 防护进行访问控制，代理内无法保证继续访问，请直接打开目标站点";
   }
 
-  // DataDome 页面级检测
   if (
     document.querySelector('script[src*="datadome"]') ||
     document.querySelector('iframe[src*="datadome"]')
   ) {
-    return "目标站点正在使用 DataDome 反机器人防护，代理内可能被检测";
+    return "目标站点正在使用 DataDome 访问控制，代理内无法保证完成验证，请直接打开目标站点";
   }
 
-  // Cloudflare Turnstile (非 reCAPTCHA 的替代验证)
   if (
     document.querySelector('.cf-turnstile, script[src*="turnstile"]') ||
     lowerText.includes("turnstile")
   ) {
-    return "目标站点正在使用 Cloudflare Turnstile 验证，代理内可能无法完成";
+    return "目标站点正在使用 Cloudflare Turnstile 验证，代理内无法保证完成验证，请直接打开目标站点";
   }
 
-  // 通用 JavaScript Challenge 检测
   if (
     lowerText.includes("are you a robot") ||
     lowerText.includes("confirm you are human") ||
     lowerText.includes("unusual traffic") ||
     lowerText.includes("captcha")
   ) {
-    return "目标站点正在进行人机验证，代理内可能无法通过，可尝试直接打开";
+    return "目标站点正在进行人机验证，代理内无法保证完成验证，请直接打开目标站点";
   }
 
   if (isDuckDuckGoLiteSearchUrl(currentUrl)) {
@@ -350,8 +282,7 @@ function detectCompatibilityWarning(
       !queryInput.value.trim();
 
     if (isLiteHomeShell) {
-      // DuckDuckGo Lite 搜索使用 POST/风控挑战时，代理里可能会静默退回首页。
-      return "DuckDuckGo Lite 没有返回搜索结果，可能被目标站点风控或要求验证，可稍后重试或直接打开";
+      return "DuckDuckGo Lite 没有返回搜索结果，可能被目标站点风控或要求验证，请直接打开目标站点或稍后再试";
     }
   }
 
@@ -360,7 +291,7 @@ function detectCompatibilityWarning(
     lowerText.includes("just a moment") ||
     lowerText.includes("cloudflare")
   ) {
-    return "目标站点正在进行浏览器验证，代理内可能无法通过，可尝试直接打开";
+    return "目标站点正在进行浏览器验证，代理内无法保证完成验证，请直接打开目标站点";
   }
 
   if (
@@ -411,7 +342,6 @@ function createCompatibilityHealthPlugin(
           onWarning(formatCompatibilityMessage(issue), issue);
         };
 
-        // 页面自身脚本、反自动化页和 CSP 失败通常不会触发请求错误，只能在加载后观察 DOM。
         context.window.addEventListener(
           "load",
           () => context.window.setTimeout(inspect, 800),
@@ -424,212 +354,40 @@ function createCompatibilityHealthPlugin(
   })();
 }
 
-async function withTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  message: string
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error(message)), timeoutMs);
-    promise.then(
-      (value) => {
-        window.clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        window.clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-}
+// ─── Frame creation ─────────────────────────────────────────────────
 
-async function registerServiceWorker(): Promise<ServiceWorker> {
-  if (!("serviceWorker" in navigator)) {
-    throw new Error("当前浏览器不支持 Service Worker");
-  }
-
-  const registration = await navigator.serviceWorker.register("/sw.js", {
-    scope: "/"
-  });
-  await registration.update().catch(() => undefined);
-
-  const pendingWorker = registration.installing || registration.waiting;
-  if (pendingWorker) {
-    await Promise.race([
-      new Promise<void>((resolve) => {
-        pendingWorker.addEventListener(
-          "statechange",
-          () => {
-            if (pendingWorker.state === "activated") resolve();
-          },
-          { once: false }
-        );
-      }),
-      new Promise<void>((resolve) => window.setTimeout(resolve, 5_000))
-    ]);
-  }
-
-  await navigator.serviceWorker.ready;
-
-  // 迁移 Scramjet 版本时，同一个 /sw.js URL 可能已有旧 controller；优先等新注册接管。
-  if (
-    registration.active &&
-    navigator.serviceWorker.controller !== registration.active
-  ) {
-    await Promise.race([
-      new Promise<void>((resolve) => {
-        navigator.serviceWorker.addEventListener(
-          "controllerchange",
-          () => resolve(),
-          {
-            once: true
-          }
-        );
-      }),
-      new Promise<void>((resolve) => window.setTimeout(resolve, 5_000))
-    ]);
-  }
-
-  const serviceWorker =
-    registration.active ||
-    navigator.serviceWorker.controller ||
-    registration.waiting ||
-    registration.installing;
-
-  if (!serviceWorker) {
-    throw new Error("Service Worker 尚未就绪");
-  }
-
-  return serviceWorker;
-}
-
-function scramjetConfig(runtime: ScramjetRuntime): Partial<ScramjetConfig> {
-  // 默认标志：对所有站点启用完整重写
-  const defaultFlags = {
-    ...runtime.defaultConfig.flags,
-    syncxhr: true,
-    captureErrors: true,
-    cleanErrors: false,
-    sourcemaps: true,
-    allowInvalidJs: true,
-    allowFailedIntercepts: true,
-    encapsulateWorkers: true,
-    destructureRewrites: true,
-    rewriterLogs:
-      import.meta.env.DEV &&
-      new URLSearchParams(window.location.search).has("debugScramjet")
-  };
-
-  // CDN / 静态资源站点：减少不必要的重写，提高性能
-  const cdnFlags = {
-    ...defaultFlags,
-    // CDN 内容通常不需要 Worker 封装和复杂的重写策略
-    encapsulateWorkers: false,
-    destructureRewrites: false
-  };
-
-  // 从 siteProfiles 构建 siteFlags
-  const profileSiteFlags: Record<string, Partial<ScramjetRuntime["defaultConfig"]["flags"]>> = {};
-  for (const profile of SITE_PROFILES) {
-    if (profile.scramjetFlags) {
-      profileSiteFlags[profile.hostPattern.source] = profile.scramjetFlags;
-    }
-  }
-
-  return {
-    flags: defaultFlags,
-    siteFlags: {
-      [googleSitePattern]: defaultFlags,
-      [microsoftSitePattern]: defaultFlags,
-      [metaSitePattern]: defaultFlags,
-      [socialLargePattern]: defaultFlags,
-      [cdnStaticPattern]: cdnFlags,
-      // profile siteFlags 放在后面以覆盖默认分组（优先级更高）
-      ...profileSiteFlags,
-    }
-  };
-}
-
-function controllerConfig(): Partial<ControllerConfig> {
-  return {
-    prefix: proxyPrefix,
-    scramjetPath: "/scram/scramjet.js",
-    injectPath: "/controller/controller.inject.js",
-    wasmPath: "/scram/scramjet.wasm",
-    virtualWasmPath: "scramjet.wasm.js",
-    codec: {
-      encode: (url: string) => encodeURIComponent(url),
-      decode: (url: string) => decodeURIComponent(url)
-    }
-  };
-}
-
-function logScramjetDiagnostics(
-  runtime: ScramjetRuntime,
-  config: Partial<ScramjetConfig>
-): void {
-  if (!import.meta.env.DEV) return;
-
-  console.info("[Neuvillette] Scramjet runtime ready", {
-    version: runtime.versionInfo.version,
-    build: runtime.versionInfo.build,
-    flags: config.flags,
-    siteFlags: Object.keys(config.siteFlags || {})
-  });
-}
-
-export async function createScramjetFrame(
+/**
+ * 在已共享的 Controller 上创建新的标签页浏览上下文。
+ * 只负责 DOM iframe 创建 + controller.createFrame() + 插件绑定，
+ * 不执行 SW 注册、runtime 加载、transport 初始化等全局一次性启动流程。
+ */
+export function createFrameForTab(
   container: HTMLElement,
+  shared: SharedController,
   onUrlChange: (url: string) => void,
-  onStage?: (stage: string) => void,
   onError?: (message: string, issue?: CompatibilityIssue) => void,
   onNavigate?: ShellNavigateHandler,
-  advancedCompatibility: AdvancedCompatibilityPreferences =
-    DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES
-): Promise<NeuvilletteScramjetFrame> {
+  advancedCompatibility: AdvancedCompatibilityPreferences = DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES
+): NeuvilletteScramjetFrame {
   const compatibility =
     normalizeAdvancedCompatibilityPreferences(advancedCompatibility);
 
-  onStage?.("注册 Service Worker");
-  const serviceWorker = await registerServiceWorker();
-
-  onStage?.("加载 Scramjet runtime");
-  const runtime = await loadScramjetRuntime();
-
-  onStage?.("连接代理传输层");
-  const transport = await withTimeout(
-    createAuthenticatedTransport(
-      (issue) => onError?.(formatCompatibilityMessage(issue), issue),
-      compatibility
-    ),
-    bareTransportTimeoutMs,
-    "代理传输层初始化超时，请刷新后重试"
-  );
-
-  onStage?.("初始化 Scramjet alpha");
-  const config = scramjetConfig(runtime.scramjet);
-  const controller = new runtime.controller.Controller({
-    serviceworker: serviceWorker,
-    transport,
-    config: controllerConfig(),
-    scramjetConfig: config
-  });
-
-  await controller.wait();
-  logScramjetDiagnostics(runtime.scramjet, config);
-
-  onStage?.("创建浏览器视图");
   const element = document.createElement("iframe");
   element.title = "Neuvillette proxy viewport";
   element.className = "proxy-frame";
   element.referrerPolicy = "no-referrer";
+  // 允许代理页面使用全屏（YouTube 移动端播放器必需）、自动播放和加密媒体
+  element.setAttribute("allowfullscreen", "");
+  element.setAttribute(
+    "allow",
+    "fullscreen; autoplay; encrypted-media; picture-in-picture; web-share"
+  );
   const sitePatchRules = compatibility.sitePatches ? getAllSitePatches() : [];
 
-  const frame = controller.createFrame(element, {
+  const frame = shared.controller.createFrame(element, {
     plugins: [
       createDomSanitizerPlugin(
-        runtime.controller.ManagedPlugin,
+        shared.runtime.ManagedPlugin,
         createShellMessageHandler(onUrlChange, onNavigate),
         {
           popupNavigationGuard: compatibility.popupNavigationGuard,
@@ -637,16 +395,17 @@ export async function createScramjetFrame(
         }
       ),
       ...(compatibility.dynamicContent
-        ? [createDynamicContentPlugin(runtime.controller.ManagedPlugin)]
+        ? [createDynamicContentPlugin(shared.runtime.ManagedPlugin)]
         : []),
       ...(compatibility.fingerprintGuard
-        ? [createFingerprintGuardPlugin(runtime.controller.ManagedPlugin)]
+        ? [createFingerprintGuardPlugin(shared.runtime.ManagedPlugin)]
         : []),
+      createEnvironmentNormalizerPlugin(shared.runtime.ManagedPlugin),
       ...(compatibility.blockWebRtc
-        ? [createWebRTCGuardPlugin(runtime.controller.ManagedPlugin)]
+        ? [createWebRTCGuardPlugin(shared.runtime.ManagedPlugin)]
         : []),
       createScriptInjectorPlugin(
-        runtime.controller.ManagedPlugin,
+        shared.runtime.ManagedPlugin,
         sitePatchRules,
         onNavigate,
         (issue) => {
@@ -659,26 +418,27 @@ export async function createScramjetFrame(
           onError?.(formatCompatibilityMessage(compatIssue), compatIssue);
         }
       ),
-      createStorageSyncPlugin(runtime.controller.ManagedPlugin),
-      createUrlWatcherPlugin(runtime.controller.ManagedPlugin, onUrlChange),
+      createStorageSyncPlugin(shared.runtime.ManagedPlugin),
+      createUrlWatcherPlugin(shared.runtime.ManagedPlugin, onUrlChange),
       ...(compatibility.compatibilityHealth
         ? [
-            createAlertGuardPlugin(runtime.controller.ManagedPlugin, (message) =>
+            createAlertGuardPlugin(shared.runtime.ManagedPlugin, (message) =>
               onError?.(message)
             ),
             createCompatibilityHealthPlugin(
-              runtime.controller.ManagedPlugin,
+              shared.runtime.ManagedPlugin,
               (message, issue) => onError?.(message, issue)
             ),
           ]
         : []),
-      createRequestErrorPlugin(runtime.controller.ManagedPlugin, (message, issue) =>
+      createRequestErrorPlugin(shared.runtime.ManagedPlugin, (message, issue) =>
         onError?.(message, issue)
       )
     ]
   });
 
-  container.replaceChildren(frame.element);
+  // 附加到容器（追加而非替换，以支持多标签）
+  container.append(frame.element);
 
   return {
     frame: frame.element,
@@ -687,4 +447,37 @@ export async function createScramjetFrame(
     forward: () => frame.forward(),
     reload: () => frame.reload()
   };
+}
+
+/**
+ * 一次性创建 Controller 并创建首个 iframe。
+ * 保留此函数以维持向后兼容；多标签场景应使用 ensureController + createFrameForTab。
+ */
+export async function createScramjetFrame(
+  container: HTMLElement,
+  onUrlChange: (url: string) => void,
+  onStage?: (stage: string) => void,
+  onError?: (message: string, issue?: CompatibilityIssue) => void,
+  onNavigate?: ShellNavigateHandler,
+  advancedCompatibility: AdvancedCompatibilityPreferences =
+    DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES
+): Promise<NeuvilletteScramjetFrame> {
+  const shared = await getOrCreateController(
+    onStage,
+    onError,
+    advancedCompatibility
+  );
+
+  onStage?.("创建浏览器视图");
+
+  // 单帧场景：清空容器后再追加（保持原有 replaceChildren 行为）
+  container.replaceChildren();
+  return createFrameForTab(
+    container,
+    shared,
+    onUrlChange,
+    onError,
+    onNavigate,
+    advancedCompatibility
+  );
 }

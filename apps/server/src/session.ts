@@ -263,6 +263,28 @@ export function deleteSession(sessionId: string | undefined): void {
   if (sessionId) sessions.delete(sessionId);
 }
 
+/**
+ * 定期清理过期会话，防止内存无限增长。
+ * 会话在 cookie maxAge 过期后可能仍留在 Map 中；
+ * 此函数移除超过 maxAgeSeconds + 5 分钟宽限期的陈旧条目。
+ */
+export function startSessionCleanup(
+  config: AppConfig,
+  intervalMs = 60_000
+): NodeJS.Timeout {
+  const graceMs = 5 * 60 * 1000;
+  const maxAgeMs = config.sessionMaxAgeSeconds * 1000;
+
+  return setInterval(() => {
+    const now = Date.now();
+    for (const [id, session] of sessions) {
+      if (now - session.updatedAt > maxAgeMs + graceMs) {
+        sessions.delete(id);
+      }
+    }
+  }, intervalMs).unref();
+}
+
 export function clearSessionCookies(reply: FastifyReply, config: AppConfig): void {
   reply.clearCookie(SESSION_COOKIE, cookieOptions(config, 0));
 }

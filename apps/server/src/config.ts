@@ -40,11 +40,27 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const appBaseUrl = new URL(
     process.env.APP_BASE_URL || "http://localhost:5173"
   );
-  const devAuthEnabled = readBoolean(process.env.DEV_AUTH_ENABLED);
+  // 本地开发默认走 dev auth，避免启动前端时跳到 Priestess/OIDC。
+  // 如需手动验证 Priestess 登录，可显式设置 DEV_AUTH_ENABLED=false。
+  const devAuthEnabled = readBoolean(
+    process.env.DEV_AUTH_ENABLED,
+    nodeEnv !== "production"
+  );
 
   if (nodeEnv === "production" && devAuthEnabled) {
     throw new Error("DEV_AUTH_ENABLED cannot be true in production");
   }
+
+  // 路径前缀配置：可通过环境变量自定义，减少固定 URL 签名。
+  // 所有前缀值应以 / 开头并以 / 结尾（swPath 除外）。
+  const paths = {
+    bareSessionPrefix: (process.env.PROXY_BARE_SESSION_PREFIX || "/bare-session/").replace(/\/?$/, "/"),
+    barePrefix: (process.env.PROXY_BARE_PREFIX || "/bare/").replace(/\/?$/, "/"),
+    swPath: process.env.PROXY_SW_PATH || "/sw.js",
+    scramPrefix: (process.env.PROXY_SCRAM_PREFIX || "/scram/").replace(/\/?$/, "/"),
+    controllerPrefix: (process.env.PROXY_CONTROLLER_PREFIX || "/controller/").replace(/\/?$/, "/"),
+    bareTransportPrefix: (process.env.PROXY_BARE_TRANSPORT_PREFIX || "/bare-transport/").replace(/\/?$/, "/"),
+  };
 
   const config: AppConfig = {
     nodeEnv,
@@ -65,6 +81,10 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       process.env.PROXY_SECURITY_BLOCKED_HOSTS,
       ""
     ),
+    injectIsolationHeaders: !readBoolean(
+      process.env.PROXY_NO_ISOLATION_HEADERS,
+      false
+    ),
     webDistDir:
       process.env.WEB_DIST_DIR || resolve(here, "../../web/dist"),
     priestess: {
@@ -76,7 +96,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
         process.env.PRIESTESS_REFRESH_SKEW_SECONDS,
         60
       )
-    }
+    },
+    paths,
   };
 
   return { ...config, ...overrides };
