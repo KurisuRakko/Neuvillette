@@ -16,6 +16,7 @@
 import type { SiteCategory, SiteProfile } from "./siteProfileTypes";
 import { EXTENDED_SITE_PROFILES } from "./siteProfilesData";
 import { BULK_SITE_PROFILES } from "./siteProfilesBulk";
+import { TOP400_SITE_PROFILES } from "./siteProfilesTop400";
 
 // Re-export types for backward compatibility
 export type { SiteCategory, SiteProfile } from "./siteProfileTypes";
@@ -98,9 +99,27 @@ export const X_PROFILE: SiteProfile = {
   hostPattern: xHostPattern,
   hosts: xHosts,
   category: "social",
+  scramjetFlags: {
+    // X/Twitter 大量使用 GraphQL API 返回预期错误（404 已删除内容、403 受限等），
+    // Scramjet 逐条捕获这些错误会拖慢频繁刷新/滚动页面的交互响应。
+    captureErrors: false,
+    // X.com 高度混淆的 JS（模板字面量、动态代码生成）经 Scramjet 解构重写后
+    // 可能产生无效输出，导致 DOM 注入阶段抛出 SyntaxError。
+    // 关闭解构重写让 Scramjet 回退到更安全的正则/字符串替换方案。
+    destructureRewrites: false,
+    // X.com 使用 Web Worker 处理后端任务，Scramjet 的 Worker 封装
+    // 可能干扰 Worker 内对 self.location 等 API 的访问，关闭以兼容。
+    encapsulateWorkers: false,
+    // 当 Scramjet 的 JS 重写器产生无法安全注入的无效输出时，
+    // 直接跳过该脚本而非将损坏内容注入 DOM 导致 SyntaxError。
+    allowInvalidJs: false,
+    // 拦截失败时跳过脚本注入，避免将未正确重写的脚本内容传入页面。
+    allowFailedIntercepts: false,
+  },
   headerProfile: {
-    // X/Twitter 使用 Arkose Labs 验证；需要禁用部分 Client Hints 避免被识别
+    // X/Twitter 使用 Arkose Labs 验证；禁用 Client Hints 减少浏览器指纹暴露面
     acceptLanguage: "en-US",
+    disableClientHints: true,
   },
   resourceHints: {
     mediaExtensions: ["mp4", "m3u8", "ts", "m4s"],
@@ -390,6 +409,9 @@ export const INSTAGRAM_PROFILE: SiteProfile = {
   hostPattern: instagramHostPattern,
   hosts: instagramHosts,
   category: "social",
+  scramjetFlags: {
+    captureErrors: false, // Instagram 动态加载中大量预期错误（未加载资源等）
+  },
   resourceHints: {
     mediaExtensions: ["mp4", "webm"],
     apiPathPrefixes: ["/api/", "/graphql/"],
@@ -417,6 +439,9 @@ export const FACEBOOK_PROFILE: SiteProfile = {
   hostPattern: facebookHostPattern,
   hosts: facebookHosts,
   category: "social",
+  scramjetFlags: {
+    captureErrors: false, // Facebook 动态时间线加载中有大量预期错误
+  },
   resourceHints: {
     mediaExtensions: ["mp4", "webm"],
     apiPathPrefixes: ["/api/", "/ajax/"],
@@ -661,6 +686,159 @@ export const EBAY_PROFILE: SiteProfile = {
   },
 };
 
+// ============ 流媒体（补充） ============
+
+const netflixHosts = [
+  "netflix.com", "www.netflix.com", "nflxvideo.net", "nflximg.net", "nflxext.com",
+  "nflxso.net", "nflxcookienet.com", "netflix.net", "cdn.netflix.com",
+];
+const netflixHostPattern = /(^|\.)(netflix\.com|nflxvideo\.net|nflximg\.net|nflxext\.com|nflxso\.net)$/;
+
+export const NETFLIX_PROFILE: SiteProfile = {
+  id: "netflix",
+  hostPattern: netflixHostPattern,
+  hosts: netflixHosts,
+  category: "video",
+  resourceHints: {
+    mediaExtensions: ["mpd", "m4s", "ts", "mp4"],
+    apiPathPrefixes: ["/api/", "/path/"],
+  },
+  diagnosticHints: {
+    mediaDomains: ["nflxvideo.net", "nflximg.net", "cdn.netflix.com"],
+    loginPaths: ["/login", "/SignUp"],
+    emptyPageHeuristics: ["netflix", "browse", "title"],
+  },
+};
+
+// ============ 音乐流媒体 ============
+
+const spotifyHosts = [
+  "spotify.com", "www.spotify.com", "open.spotify.com", "accounts.spotify.com",
+  "scdn.co", "i.scdn.co", "spotifycdn.com", "p.scdn.co",
+];
+const spotifyHostPattern = /(^|\.)(spotify\.com|scdn\.co|spotifycdn\.com)$/;
+
+export const SPOTIFY_PROFILE: SiteProfile = {
+  id: "spotify",
+  hostPattern: spotifyHostPattern,
+  hosts: spotifyHosts,
+  category: "video",
+  resourceHints: {
+    mediaExtensions: ["mp4", "m4s", "webm"],
+    apiPathPrefixes: ["/api/", "/v1/"],
+  },
+  diagnosticHints: {
+    loginPaths: ["/login", "/signup"],
+    emptyPageHeuristics: ["spotify", "music", "playlist", "podcast"],
+  },
+};
+
+// ============ 出版 / 博客 ============
+
+const mediumHosts = ["medium.com", "www.medium.com", "cdmedium.com", "miro.medium.com"];
+const mediumHostPattern = /(^|\.)(medium\.com|miro\.medium\.com|cdmedium\.com)$/;
+
+export const MEDIUM_PROFILE: SiteProfile = {
+  id: "medium",
+  hostPattern: mediumHostPattern,
+  hosts: mediumHosts,
+  category: "knowledge",
+  resourceHints: {
+    apiPathPrefixes: ["/api/", "/_/api/"],
+  },
+  diagnosticHints: {
+    loginPaths: ["/sign-in", "/sign-up"],
+    emptyPageHeuristics: ["medium", "story", "article", "member-only"],
+  },
+};
+
+// ============ 电商（补充） ============
+
+const walmartHosts = ["walmart.com", "www.walmart.com", "walmartimages.com", "i5.walmartimages.com"];
+const walmartHostPattern = /(^|\.)(walmart\.com|walmartimages\.com)$/;
+
+export const WALMART_PROFILE: SiteProfile = {
+  id: "walmart",
+  hostPattern: walmartHostPattern,
+  hosts: walmartHosts,
+  category: "commerce",
+  diagnosticHints: {
+    loginPaths: ["/account/login", "/signin"],
+    emptyPageHeuristics: ["walmart", "shop", "product", "cart"],
+  },
+};
+
+const etsyHosts = ["etsy.com", "www.etsy.com", "etsystatic.com"];
+const etsyHostPattern = /(^|\.)(etsy\.com|etsystatic\.com)$/;
+
+export const ETSY_PROFILE: SiteProfile = {
+  id: "etsy",
+  hostPattern: etsyHostPattern,
+  hosts: etsyHosts,
+  category: "commerce",
+  resourceHints: {
+    apiPathPrefixes: ["/api/", "/v3/"],
+  },
+  diagnosticHints: {
+    loginPaths: ["/signin", "/register"],
+    emptyPageHeuristics: ["etsy", "shop", "listing", "handmade"],
+  },
+};
+
+// ============ 会员制 / 众筹 ============
+
+const patreonHosts = ["patreon.com", "www.patreon.com", "cdn.patreon.com"];
+const patreonHostPattern = /(^|\.)(patreon\.com)$/;
+
+export const PATREON_PROFILE: SiteProfile = {
+  id: "patreon",
+  hostPattern: patreonHostPattern,
+  hosts: patreonHosts,
+  category: "social",
+  resourceHints: {
+    apiPathPrefixes: ["/api/", "/graphql"],
+  },
+  diagnosticHints: {
+    loginPaths: ["/login", "/signup"],
+    emptyPageHeuristics: ["patreon", "membership", "creator", "patron"],
+  },
+};
+
+// ============ 问答平台 ============
+
+const quoraHosts = ["quora.com", "www.quora.com", "qph.fs.quoracdn.net", "qph.cf2.quoracdn.net"];
+const quoraHostPattern = /(^|\.)(quora\.com|quoracdn\.net)$/;
+
+export const QUORA_PROFILE: SiteProfile = {
+  id: "quora",
+  hostPattern: quoraHostPattern,
+  hosts: quoraHosts,
+  category: "knowledge",
+  diagnosticHints: {
+    loginPaths: ["/login", "/signup"],
+    emptyPageHeuristics: ["quora", "question", "answer", "what are"],
+  },
+};
+
+// ============ 效率工具 ============
+
+const notionHosts = ["notion.so", "www.notion.so", "notion-static.com"];
+const notionHostPattern = /(^|\.)(notion\.so|notion-static\.com)$/;
+
+export const NOTION_PROFILE: SiteProfile = {
+  id: "notion",
+  hostPattern: notionHostPattern,
+  hosts: notionHosts,
+  category: "developer",
+  resourceHints: {
+    apiPathPrefixes: ["/api/", "/v3/"],
+  },
+  diagnosticHints: {
+    loginPaths: ["/login"],
+    emptyPageHeuristics: ["notion", "workspace", "page", "document"],
+  },
+};
+
 // ============ Profile 注册表 ============
 
 /** 所有已注册的站点 profile（按分类优先级排序） */
@@ -670,11 +848,15 @@ export const SITE_PROFILES: SiteProfile[] = [
   TWITCH_PROFILE,
   VIMEO_PROFILE,
   TIKTOK_PROFILE,
+  NETFLIX_PROFILE,
+  // audio
+  SPOTIFY_PROFILE,
   // social
   X_PROFILE,
   REDDIT_PROFILE,
   INSTAGRAM_PROFILE,
   FACEBOOK_PROFILE,
+  PATREON_PROFILE,
   // archive
   AO3_PROFILE,
   // search
@@ -686,14 +868,21 @@ export const SITE_PROFILES: SiteProfile[] = [
   STACKOVERFLOW_PROFILE,
   MDN_PROFILE,
   NPMCDN_PROFILE,
+  NOTION_PROFILE,
   // knowledge
   WIKIPEDIA_PROFILE,
+  MEDIUM_PROFILE,
+  QUORA_PROFILE,
   // ai
   OPENAI_PROFILE,
   CLAUDE_PROFILE,
   // commerce
   AMAZON_PROFILE,
   EBAY_PROFILE,
+  WALMART_PROFILE,
+  ETSY_PROFILE,
+  // top 400
+  ...TOP400_SITE_PROFILES,
   // 扩展 profiles（来自 siteProfilesData.ts）
   ...EXTENDED_SITE_PROFILES,
   // 批量 profiles（来自 siteProfilesBulk.ts）— 覆盖 2000+ 全球网站

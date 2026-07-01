@@ -157,6 +157,59 @@
   border-color: var(--color-neutral-5);
 }
 
+/* ─── Current Status ─────────────────────────────────────────────── */
+
+.current-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 148px;
+  max-width: 240px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-neutral-1), transparent 0%),
+      color-mix(in srgb, var(--color-neutral-2), transparent 0%)
+    );
+  color: var(--color-neutral-8);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.current-status.offline {
+  color: var(--color-error);
+  border-color: color-mix(in srgb, var(--color-error), transparent 56%);
+}
+
+.current-status .status-pulse {
+  color: var(--color-success);
+  opacity: 0.72;
+}
+
+.current-status.offline .status-pulse {
+  color: var(--color-error);
+}
+
+.current-status .status-label {
+  font-weight: 650;
+  color: var(--color-neutral-10);
+}
+
+.current-status .status-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-neutral-6);
+}
+
 /* ─── Floating Tab Count Badge ────────────────────────────────────── */
 
 .floating-tab-count {
@@ -201,16 +254,137 @@
   pointer-events: none;
 }
 
+/* ─── Drag & Drop ────────────────────────────────────────────────── */
+
+.tab-chip.draggable {
+  cursor: grab;
+}
+
+.tab-chip.draggable:active {
+  cursor: grabbing;
+}
+
+.tab-chip.drag-over {
+  position: relative;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent), transparent 60%);
+  transform: translateY(-2px);
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+/* 拖拽时的放置指示器：在目标芯片左侧插入分隔线 */
+.tab-chip.drag-over::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.tab-bar.dragging {
+  user-select: none;
+}
+
+/* ─── Pinned Tab ──────────────────────────────────────────────────── */
+
+.tab-chip.pinned {
+  max-width: 36px;
+  min-width: 36px;
+  padding: 0 8px;
+  justify-content: center;
+}
+
+.tab-chip.pinned .chip-favicon {
+  margin: 0;
+}
+
+.tab-chip.pinned .chip-label,
+.tab-chip.pinned .chip-close {
+  display: none;
+}
+
+/* ─── Audio Indicator ─────────────────────────────────────────────── */
+
+.chip-audio-icon {
+  flex: 0 0 auto;
+  color: var(--color-success);
+  animation: audio-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes audio-pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+.tab-chip.audible .chip-favicon {
+  display: none;
+}
+
+/* ─── Tab Switch Animation ───────────────────────────────────────── */
+
+/* 当活跃标签切换时，新活跃标签有轻微的强调动画 */
+.tab-chip.active {
+  animation: tab-chip-activate 260ms var(--motion-smooth);
+}
+
+@keyframes tab-chip-activate {
+  from {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent), transparent 80%);
+    transform: scale(0.96);
+  }
+  to {
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--color-accent), transparent 76%);
+    transform: scale(1);
+  }
+}
+
+@keyframes tab-switch-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* 减少动效 */
 @media (prefers-reduced-motion: reduce) {
+  .tab-chip.drag-over {
+    transform: none;
+  }
+  .tab-chip.active {
+    animation: none;
+  }
   .tab-chip,
   .tab-chip.closing {
     animation: none;
   }
+  .chip-audio-icon {
+    animation: none;
+  }
 }
-
 /* 手机端隐藏标签页栏：触摸屏设备空间有限，仅通过总览管理标签。 */
 @media (max-width: 720px) {
   .tab-bar {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .current-status {
+    min-width: 104px;
+  }
+
+  .current-status .status-detail {
     display: none;
   }
 }

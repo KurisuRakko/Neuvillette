@@ -2,5 +2,9 @@ packages:
   - apps/*
   - packages/*
 
+allowBuilds:
+  '@mercuryworkshop/scramjet': true
+  esbuild: true
+
 patchedDependencies:
-  '@mercuryworkshop/scramjet-controller': patches/@mercuryworkshop__scramjet-controller.patch
+  '@mercuryworkshop/scramjet-controller@0.0.13': patches/@mercuryworkshop__scramjet-controller.patch

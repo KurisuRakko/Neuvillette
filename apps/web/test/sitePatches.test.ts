@@ -15,6 +15,16 @@ import {
 } from "../src/plugins/sitePatches";
 
 describe("sitePatches", () => {
+  function findWikipediaRule() {
+    const rule = getAllSitePatches().find((candidate) =>
+      candidate.hostPattern.test("en.wikipedia.org")
+    );
+    if (!rule) {
+      throw new Error("Wikipedia patch rule was not registered");
+    }
+    return rule;
+  }
+
   describe("createDuckDuckGoPatches", () => {
     const rules = createDuckDuckGoPatches();
 
@@ -357,11 +367,25 @@ describe("sitePatches", () => {
       expect(rules[0].script).toContain("streamingData");
     });
 
+    it("rule script seeds non-personal default cookies", () => {
+      expect(rules[0].script).toContain("CONSENT=YES+");
+      expect(rules[0].script).toContain("SOCS=");
+      expect(rules[0].script).toContain("PREF=hl=en&gl=US");
+    });
+
     function executeYouTubePatch(windowStub: Record<string, unknown>): void {
+      let cookieJar = "";
       const documentStub = {
         readyState: "complete",
         addEventListener: vi.fn()
       };
+      Object.defineProperty(documentStub, "cookie", {
+        get: () => cookieJar,
+        set: (value: string) => {
+          cookieJar = cookieJar ? `${cookieJar}; ${value}` : value;
+        },
+        configurable: true,
+      });
       const execute = Function(
         "window",
         "document",
@@ -378,6 +402,43 @@ describe("sitePatches", () => {
         }
       );
     }
+
+    it("writes the YouTube default cookies through document.cookie", () => {
+      let cookieJar = "";
+      const documentStub = {
+        readyState: "complete",
+        addEventListener: vi.fn()
+      };
+      Object.defineProperty(documentStub, "cookie", {
+        get: () => cookieJar,
+        set: (value: string) => {
+          cookieJar = cookieJar ? `${cookieJar}; ${value}` : value;
+        },
+        configurable: true,
+      });
+      const execute = Function(
+        "window",
+        "document",
+        "setTimeout",
+        rules[0].script
+      );
+
+      execute(
+        {
+          performance: { mark: vi.fn() },
+          console: { warn: vi.fn(), error: vi.fn() }
+        },
+        documentStub,
+        (callback: () => void) => {
+          callback();
+          return 0;
+        }
+      );
+
+      expect(cookieJar).toContain("CONSENT=YES+");
+      expect(cookieJar).toContain("SOCS=");
+      expect(cookieJar).toContain("PREF=hl=en&gl=US");
+    });
 
     it("guards negative performance.mark startTime without changing normal marks", () => {
       const nativeMark = vi.fn();
@@ -425,7 +486,7 @@ describe("sitePatches", () => {
       expect(performanceStub.mark).toBe(firstPatchedMark);
     });
 
-    it("disables YouTube VP9 video probes while preserving H.264 and audio checks", () => {
+    it("disables fragile YouTube video codec probes while preserving H.264 and audio checks", () => {
       const nativeIsTypeSupported = vi.fn(() => true);
       const nativeCanPlayType = vi.fn(() => "probably");
       const mediaElementPrototype = { canPlayType: nativeCanPlayType };
@@ -455,6 +516,12 @@ describe("sitePatches", () => {
         mediaElement.canPlayType('video/webm; codecs="vp09.00.51.08"'),
       ).toBe("");
       expect(
+        mediaSource.isTypeSupported('video/mp4; codecs="av01.0.08M.08"'),
+      ).toBe(false);
+      expect(
+        mediaElement.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"'),
+      ).toBe("");
+      expect(
         mediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'),
       ).toBe(true);
       expect(
@@ -468,6 +535,110 @@ describe("sitePatches", () => {
       expect(nativeCanPlayType).toHaveBeenCalledWith(
         'audio/webm; codecs="opus"',
       );
+    });
+
+    it("keeps YouTube mediaCapabilities aligned with the codec guard", async () => {
+      const nativeDecodingInfo = vi.fn(() =>
+        Promise.resolve({
+          supported: true,
+          smooth: true,
+          powerEfficient: true,
+          keySystemAccess: null,
+        }),
+      );
+      const mediaCapabilities = { decodingInfo: nativeDecodingInfo };
+      const windowStub = {
+        performance: { mark: vi.fn() },
+        console: { warn: vi.fn(), error: vi.fn() },
+        navigator: { mediaCapabilities },
+      };
+
+      executeYouTubePatch(windowStub);
+
+      const decodingInfo = mediaCapabilities.decodingInfo as (config: {
+        type: string;
+        video?: { contentType: string };
+      }) => Promise<MediaCapabilitiesDecodingInfo>;
+      await expect(decodingInfo({
+        type: "media-source",
+        video: { contentType: 'video/webm; codecs="vp09.00.10.08"' },
+      })).resolves.toMatchObject({ supported: false, smooth: false });
+      await expect(decodingInfo({
+        type: "media-source",
+        video: { contentType: 'video/mp4; codecs="av01.0.08M.08"' },
+      })).resolves.toMatchObject({ supported: false, smooth: false });
+      await expect(decodingInfo({
+        type: "media-source",
+        video: { contentType: 'video/mp4; codecs="avc1.42E01E"' },
+      })).resolves.toMatchObject({ supported: true, smooth: true });
+
+      expect(nativeDecodingInfo).toHaveBeenCalledTimes(1);
+    });
+
+    it("removes SABR streaming URLs from YouTube player responses", () => {
+      const jsonApi = { parse: JSON.parse };
+      const windowStub = {
+        performance: { mark: vi.fn() },
+        console: { warn: vi.fn(), error: vi.fn() },
+        JSON: jsonApi,
+      } as Record<string, unknown>;
+
+      executeYouTubePatch(windowStub);
+      windowStub.ytInitialPlayerResponse = {
+        streamingData: {
+          serverAbrStreamingUrl: "https://rr1.googlevideo.com/videoplayback?sabr=1",
+          formats: [{ itag: 18 }],
+        },
+      };
+      const parsed = jsonApi.parse(JSON.stringify({
+        streamingData: {
+          serverAbrStreamingUrl: "https://rr2.googlevideo.com/videoplayback?sabr=1",
+          adaptiveFormats: [{ itag: 136 }],
+        },
+      })) as {
+        streamingData: {
+          serverAbrStreamingUrl?: string;
+          formats?: Array<{ itag: number }>;
+          adaptiveFormats?: Array<{ itag: number }>;
+        };
+      };
+
+      const initial = windowStub.ytInitialPlayerResponse as {
+        streamingData: {
+          serverAbrStreamingUrl?: string;
+          formats: Array<{ itag: number }>;
+        };
+      };
+      expect(initial.streamingData.serverAbrStreamingUrl).toBeUndefined();
+      expect(initial.streamingData.formats).toEqual([{ itag: 18 }]);
+      expect(parsed.streamingData.serverAbrStreamingUrl).toBeUndefined();
+      expect(parsed.streamingData.adaptiveFormats).toEqual([{ itag: 136 }]);
+    });
+
+    it("tolerates YouTube Function.prototype.toString probes with non-functions", () => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        Function.prototype,
+        "toString",
+      );
+      const windowStub = {
+        Function,
+        performance: { mark: vi.fn() },
+        console: { warn: vi.fn(), error: vi.fn() },
+      };
+
+      try {
+        executeYouTubePatch(windowStub);
+
+        expect(() => Function.prototype.toString.call({})).not.toThrow();
+        expect(Function.prototype.toString.call({})).toBe("[object Object]");
+        expect(Function.prototype.toString.call(function demo() {})).toContain(
+          "function demo",
+        );
+      } finally {
+        if (descriptor) {
+          Object.defineProperty(Function.prototype, "toString", descriptor);
+        }
+      }
     });
 
     it("normalizes YouTube Storage API missing values to native null semantics", () => {
@@ -693,6 +864,65 @@ describe("sitePatches", () => {
           expect(["immediate", "domReady"]).toContain(rule.timing);
         }
       }
+    });
+
+  });
+
+  describe("Wikipedia extra patch", () => {
+    it("generates a parseable patch script", () => {
+      const rule = findWikipediaRule();
+
+      expect(() => Function(rule.script)).not.toThrow();
+    });
+
+    it("normalizes double-proxied Wikimedia image URLs", () => {
+      const rule = findWikipediaRule();
+      const nestedUrl =
+        "https%3A%2F%2Fen.wikipedia.org%2Fproxy%2Fhttps%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fcommons%2Fthumb%2F0%2F01%2FYuan_Dynasty_revised.png%2F120px-Yuan_Dynasty_revised.png%2F";
+      const attrs = new Map<string, string>([
+        ["src", nestedUrl],
+        ["srcset", `${nestedUrl} 1x, ${nestedUrl} 2x`],
+      ]);
+      const img = {
+        tagName: "IMG",
+        nodeType: 1,
+        getAttribute: (name: string) => attrs.get(name) || "",
+        setAttribute: (name: string, value: string) => {
+          attrs.set(name, value);
+        },
+        src: "",
+        srcset: "",
+      };
+      const documentStub = {
+        readyState: "complete",
+        documentElement: {},
+        addEventListener: vi.fn(),
+        querySelectorAll: () => [img],
+      };
+      class TestMutationObserver {
+        observe(): void {}
+      }
+
+      const execute = Function(
+        "window",
+        "document",
+        "MutationObserver",
+        "console",
+        rule.script,
+      );
+      execute(
+        { __neuvilletteWikipediaPatchInstalled: false },
+        documentStub,
+        TestMutationObserver,
+        { info: vi.fn() },
+      );
+
+      expect(attrs.get("src")).toBe(
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/0/01/Yuan_Dynasty_revised.png/120px-Yuan_Dynasty_revised.png/",
+      );
+      expect(attrs.get("srcset")).toBe(
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/0/01/Yuan_Dynasty_revised.png/120px-Yuan_Dynasty_revised.png/ 1x, https://upload.wikimedia.org/wikipedia/commons/thumb/0/01/Yuan_Dynasty_revised.png/120px-Yuan_Dynasty_revised.png/ 2x",
+      );
     });
   });
 });

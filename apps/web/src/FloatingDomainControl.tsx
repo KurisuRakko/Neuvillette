@@ -3,7 +3,7 @@
  *
  * 显示锁图标 + 当前站点主域名 + 展开图标 + 拖拽手柄。
  */
-import { Lock, Move, PanelTopOpen } from "lucide-react";
+import { Globe, Lock, Move, PanelTopOpen, ShieldAlert } from "lucide-react";
 import { type PointerEvent, type RefObject } from "react";
 import { domainLabel } from "./domainLabel";
 
@@ -60,7 +60,21 @@ export function FloatingDomainControl({
       onPointerCancel={onPointerCancel}
       onClick={onClick}
     >
-      <Lock size={13} aria-hidden="true" className="floating-lock-icon" />
+      {(() => {
+        let scheme: "https" | "http" | "none" = "none";
+        try {
+          const p = new URL(currentUrl || address);
+          scheme = p.protocol === "https:" ? "https" : "http";
+        } catch { /* ignore */ }
+        switch (scheme) {
+          case "https":
+            return <Lock size={13} aria-hidden="true" className="floating-lock-icon secure" />;
+          case "http":
+            return <ShieldAlert size={13} aria-hidden="true" className="floating-lock-icon insecure" />;
+          case "none":
+            return <Globe size={13} aria-hidden="true" className="floating-lock-icon neutral" />;
+        }
+      })()}
       <span className="floating-domain-text">{label}</span>
       {tabCount && tabCount > 1 ? (
         <span className="floating-tab-count">{tabCount}</span>

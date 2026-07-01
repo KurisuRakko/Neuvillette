@@ -135,10 +135,12 @@ class Server extends node_events_1.default {
                 });
             }
             else if (error instanceof Error) {
-                response = json(500, {
-                    code: 'UNKNOWN',
-                    id: `error.${error.name}`,
-                    message: error.message,
+                // BareError 与部分自定义错误携带 status 属性，优先使用它
+                const status = error.status || error.statusCode || 500;
+                response = json(status, {
+                    code: error.body?.code || error.code || 'UNKNOWN',
+                    id: error.body?.id || `error.${error.name}`,
+                    message: error.body?.message || error.message,
                     stack: error.stack,
                 });
             }

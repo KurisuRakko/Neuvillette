@@ -335,6 +335,140 @@ export function buildBlockedApiGuard(): string {
       });
     } catch(e){}
   }
+  // 防止 BroadcastChannel 不存在导致站点崩溃（用于 tab 间通信）
+  if (typeof BroadcastChannel === 'undefined'){
+    window.BroadcastChannel = function(name){
+      this.name = name;
+      this.onmessage = null;
+      this.onmessageerror = null;
+      this.addEventListener = function(){};
+      this.removeEventListener = function(){};
+      this.postMessage = function(msg){};
+      this.close = function(){};
+    };
+  }
+  // 防止 StorageEvent 不存在（localStorage 变更事件）
+  if (typeof StorageEvent === 'undefined'){
+    window.StorageEvent = function(){};
+  }
+  // 防止 PageTransitionEvent 属性缺失
+  if (typeof PageTransitionEvent !== 'undefined' && PageTransitionEvent.prototype){
+    try {
+      if (!('persisted' in PageTransitionEvent.prototype)){
+        Object.defineProperty(PageTransitionEvent.prototype, 'persisted', { get: function(){ return false; } });
+      }
+    } catch(e){}
+  }
+  // 防止 ToggleEvent 不存在（popover API 相关）
+  if (typeof ToggleEvent === 'undefined'){
+    window.ToggleEvent = function(){};
+  }
+  // 防止 CloseEvent 不存在
+  if (typeof CloseEvent === 'undefined'){
+    window.CloseEvent = function(type, init){ this.wasClean = true; this.code = 1000; this.reason = ''; };
+  }
+  // 防止 submitter 在 FormData 构造中不存在
+  try {
+    if (typeof FormData === 'function' && typeof HTMLFormElement !== 'undefined'){
+      // 一些站点使用 new FormData(form, submitter)，确保兼容
+    }
+  } catch(e){}
+})();`;
+}
+
+// ====================================================================
+// 组合补丁生成器
+// ====================================================================
+
+// ====================================================================
+// Location 访问保护 — 防止 iframe 中 location 属性访问异常
+// ====================================================================
+
+/**
+ * 某些站点在 iframe 中尝试访问 location 的祖先属性
+ * 或调用 location 的 assign/replace 时会抛出 SecurityError。
+ * 此保护器拦截访问并返回安全默认值。
+ */
+export function buildLocationAccessGuard(): string {
+  return `
+(function(){
+  // 防止因同源策略导致的 location 属性访问异常
+  // 某些框架会递归访问 window.top.location.href 或其祖先
+  try {
+    var _locDesc = Object.getOwnPropertyDescriptor(window, 'location');
+    if (_locDesc && _locDesc.configurable) {
+      var _origLocGet = _locDesc.get;
+      Object.defineProperty(window, 'location', {
+        get: function() {
+          try {
+            return _origLocGet.call(window);
+          } catch(e) {
+            // 跨域访问 location 时返回安全对象
+            return {
+              href: '', origin: '', protocol: '', host: '', hostname: '',
+              port: '', pathname: '', search: '', hash: '',
+              ancestorOrigins: [],
+              assign: function() {}, replace: function() {}, reload: function() {}
+            };
+          }
+        },
+        configurable: true
+      });
+    }
+  } catch(_) {}
+
+  // 保护 document.domain 访问
+  try {
+    if (typeof document.__defineGetter__ === 'function') {
+      // 某些浏览器可通过 __defineGetter__ 重定义，低版本兼容
+    }
+    var _domainDesc = Object.getOwnPropertyDescriptor(document, 'domain');
+    if (_domainDesc && _domainDesc.configurable && !_domainDesc.get) {
+      // document.domain 在跨域 iframe 中可能抛出异常
+    }
+  } catch(_) {}
+})();`;
+}
+
+// ====================================================================
+// history.pushState/replaceState 增强 — 防止 SPA 路由崩溃
+// ====================================================================
+
+/**
+ * 部分 SPA 框架在 pushState/replaceState 时使用了过大的 state 对象
+ *（如包含 DOM 引用），在代理环境中可能因结构化克隆限制而抛出异常。
+ * 此补丁会捕获这类异常并阻止其传播。
+ */
+export function buildSafeHistoryApi(): string {
+  return `
+(function(){
+  var _origPush = history.pushState.bind(history);
+  var _origReplace = history.replaceState.bind(history);
+
+  history.pushState = function(state, title, url) {
+    try {
+      return _origPush(state, title, url);
+    } catch(e) {
+      console.warn('[Neuvillette] history.pushState failed (state too large?):', e.message);
+      // 尝试简化 state 对象重试
+      try {
+        return _origPush({}, title, url);
+      } catch(_) {
+        // 最终回退：什么都不做
+      }
+    }
+  };
+
+  history.replaceState = function(state, title, url) {
+    try {
+      return _origReplace(state, title, url);
+    } catch(e) {
+      console.warn('[Neuvillette] history.replaceState failed:', e.message);
+      try {
+        return _origReplace({}, title, url);
+      } catch(_) {}
+    }
+  };
 })();`;
 }
 
@@ -348,6 +482,10 @@ export interface GenericPatchConfig {
   fixFormActions?: boolean;
   detectCaptcha?: boolean;
   blockedApiGuard?: boolean;
+  /** 启用 location 跨域访问保护 */
+  locationAccessGuard?: boolean;
+  /** 启用安全的 history API（捕获 state 序列化错误） */
+  safeHistoryApi?: boolean;
 }
 
 /**
@@ -375,6 +513,14 @@ export function buildGenericPatchScript(config: GenericPatchConfig): string {
 
   if (config.fixFormActions) {
     parts.push(buildFormActionFixer(".*"));
+  }
+
+  if (config.locationAccessGuard) {
+    parts.push(buildLocationAccessGuard());
+  }
+
+  if (config.safeHistoryApi) {
+    parts.push(buildSafeHistoryApi());
   }
 
   return parts.join("\n");

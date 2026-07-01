@@ -4,14 +4,15 @@
  * 显示预览区域（大 favicon + 域名）+ 底部信息栏（小 favicon + 标题 + 关闭按钮）。
  * 关闭时播放 tab-card-exit 动画，延迟卸载 DOM。
  */
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Globe, X } from "lucide-react";
 import { domainLabel } from "./domainLabel";
+import { displayTitleForPage } from "./pageTitle";
 import type { Tab } from "./types";
 
 const EXIT_DURATION_MS = 180;
 
-export function TabOverviewCard({
+export const TabOverviewCard = memo(function TabOverviewCard({
   tab,
   index,
   onSwitch,
@@ -23,7 +24,7 @@ export function TabOverviewCard({
   onClose: () => void;
 }) {
   const domain = domainLabel(tab.url) || "New Tab";
-  const title = tab.title || domain;
+  const title = displayTitleForPage(tab.title, tab.url) || domain;
   const [closing, setClosing] = useState(false);
   const closingTimerRef = useRef<number | null>(null);
 
@@ -99,4 +100,4 @@ export function TabOverviewCard({
       </div>
     </article>
   );
-}
+});

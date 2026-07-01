@@ -31,6 +31,7 @@ import {
 import { getWafCookieStore } from "./wafCookieStore";
 import { isMediaResourceUrl } from "./mediaResource";
 import { matchSiteProfile } from "./siteProfiles";
+import { detectWafFromHeaders } from "./wafDetection";
 import {
   DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
   type AdvancedCompatibilityPreferences,
@@ -53,6 +54,7 @@ type BareClientResponse = Omit<TransferrableResponse, "headers"> & {
 export type TransportCompatibilityPreferences = Pick<
   AdvancedCompatibilityPreferences,
   | "originRefererRewrite"
+  | "userAgentMode"
   | "clientHints"
   | "secFetchHeaders"
   | "acceptLanguage"
@@ -64,6 +66,7 @@ export type TransportCompatibilityPreferences = Pick<
 const defaultTransportCompatibility: TransportCompatibilityPreferences = {
   originRefererRewrite:
     DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.originRefererRewrite,
+  userAgentMode: DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.userAgentMode,
   clientHints: DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.clientHints,
   secFetchHeaders: DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.secFetchHeaders,
   acceptLanguage: DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.acceptLanguage,
@@ -78,6 +81,8 @@ const STREAM_CONTENT_PREFIXES = [
   "text/event-stream",
   "application/x-ndjson",
   "multipart/x-mixed-replace",
+  "application/x-protobuf", // gRPC-web 流
+  "text/event-stream+json", // 非标准但部分站点使用
 ];
 
 const BINARY_CONTENT_PREFIXES = [
@@ -93,6 +98,7 @@ const BINARY_CONTENT_PREFIXES = [
   "application/wasm",
   "application/protobuf",
   "application/msgpack",
+  "application/x-font-", // woff/woff2/eot
   "font/",
   "image/",
   "audio/",
@@ -100,10 +106,39 @@ const BINARY_CONTENT_PREFIXES = [
   "model/",
 ];
 
+/** WASM + 流式 JSON + manifest 等应保持最小处理的资源类型 */
+const MINIMAL_PROCESS_CONTENT_PREFIXES = [
+  "application/wasm",
+  "application/json",
+  "application/manifest+json",
+  "application/x-ndjson",
+  "application/protobuf",
+  "application/msgpack",
+];
+
 const STREAM_BODY_BUFFER_LIMIT_BYTES = 2 * 1024 * 1024;
 const CLOUDFLARE_SSL_HANDSHAKE_STATUS = 525;
 const CLOUDFLARE_SSL_RETRY_DELAY_MS = 120;
 const CLOUDFLARE_CHALLENGE_PLATFORM_PATH = "/cdn-cgi/challenge-platform/";
+const YOUTUBE_COOKIE_HOST_PATTERN =
+  /(^|\.)(youtube\.com|youtu\.be|googlevideo\.com|ytimg\.com|ggpht\.com|google\.com)$/;
+const YOUTUBE_DEFAULT_COOKIE_HEADER =
+  "CONSENT=YES+; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg; PREF=hl=en&gl=US&f6=40000000";
+
+// ─── 反机器人系统传感器数据端点 ──────────────────────────────
+// 这些端点是各 WAF/反机器人系统的后台遥测收集 API。
+// 在代理环境中，这些请求无法正常传递传感器数据，
+// 且长期挂起的 POST 请求会消耗连接池资源。
+// 直接返回空响应以节省带宽和连接。
+
+/** Akamai Bot Manager 传感器收集端点 */
+const AKAMAI_SENSOR_PATHS = ["/akamai/", "/akamaih/", "/_bm/", "/bm/"];
+/** DataDome 传感器端点 */
+const DATADOME_SENSOR_PATHS = ["/dd/", "/ddapi/"];
+/** PerimeterX 传感器端点 */
+const PERIMETERX_SENSOR_PATHS = ["/px.js", "/px/", "/api/v1/px/", "/px/api/"];
+/** HUMAN/PerimeterX CAPTCHA 端点 */
+const HUMAN_CAPTCHA_PATHS = ["/px/captcha/", "/human/"];
 
 // ─── 网络错误重试（弱网线路优化）─────────────────────────────────────
 
@@ -125,7 +160,7 @@ const NETWORK_RETRY_TOTAL_TIMEOUT_MS = 16_000;
  * 设置为略高于正常 LAN 延迟（避免局域网内不必要的对冲），
  * 同时远低于弱网 RTT（确保弱网下对冲请求及时发出）。
  */
-const HEDGE_DELAY_MS = 400;
+const HEDGE_DELAY_MS = 600;
 
 // ─── 单请求超时保护 ─────────────────────────────────────────────
 
@@ -136,6 +171,11 @@ const HEDGE_DELAY_MS = 400;
  * 首个 hedged 尝试最多占用 ~10.4s，剩余预算留给后续重试。
  */
 const REQUEST_TIMEOUT_MS = 10_000;
+
+/** 是否为服务器端错误状态码（5xx），短暂重试可能成功。 */
+function isServerErrorStatus(status: number): boolean {
+  return status >= 500 && status <= 599;
+}
 
 /** 判断是否为可重试的网络错误（非 HTTP 状态码错误，而是传输层失败）。 */
 function isNetworkError(error: unknown): boolean {
@@ -162,6 +202,68 @@ function isNetworkError(error: unknown): boolean {
 
 function isCloudflareChallengePlatformScript(remote: URL): boolean {
   return remote.pathname.startsWith(CLOUDFLARE_CHALLENGE_PLATFORM_PATH);
+}
+
+function mergeCookieHeader(
+  headers: RawHeaders,
+  cookieHeader: string
+): RawHeaders {
+  const existingCookie = headers.find(([key]) => key.toLowerCase() === "cookie");
+  if (!existingCookie) return [...headers, ["Cookie", cookieHeader]];
+
+  const existingValue = existingCookie[1] || "";
+  const knownNames = new Set(
+    existingValue
+      .split(";")
+      .map((part) => part.trim().split("=")[0]?.toLowerCase())
+      .filter(Boolean)
+  );
+  const missingCookies = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      const name = part.split("=")[0]?.toLowerCase();
+      return name && !knownNames.has(name);
+    });
+
+  if (missingCookies.length === 0) return headers;
+  existingCookie[1] = existingValue
+    ? `${existingValue}; ${missingCookies.join("; ")}`
+    : missingCookies.join("; ");
+  return headers;
+}
+
+export function withYouTubeDefaultCookies(
+  headers: RawHeaders,
+  remote: URL
+): RawHeaders {
+  if (!YOUTUBE_COOKIE_HOST_PATTERN.test(remote.hostname.toLowerCase())) {
+    return headers;
+  }
+  return mergeCookieHeader(headers, YOUTUBE_DEFAULT_COOKIE_HEADER);
+}
+
+function isBotSensorEndpoint(remote: URL): boolean {
+  const path = remote.pathname.toLowerCase();
+  return (
+    AKAMAI_SENSOR_PATHS.some((p) => path.startsWith(p)) ||
+    DATADOME_SENSOR_PATHS.some((p) => path.startsWith(p)) ||
+    PERIMETERX_SENSOR_PATHS.some((p) => path.startsWith(p)) ||
+    HUMAN_CAPTCHA_PATHS.some((p) => path.startsWith(p))
+  );
+}
+
+function botSensorEndpointStub(): TransferrableResponse {
+  return {
+    body: "",
+    headers: [
+      ["content-type", "text/plain; charset=utf-8"],
+      ["cache-control", "no-store, no-cache, must-revalidate"],
+      ["x-content-flag-compat", "bot-sensor-stub"],
+    ],
+    status: 204,
+    statusText: "No Content",
+  };
 }
 
 function cloudflareChallengePlatformStub(remote: URL): TransferrableResponse {
@@ -268,6 +370,8 @@ function detectContentFlags(headers: RawHeaders): void {
   const contentDisposition = readFirstRawHeader(headers, "content-disposition") || "";
   const transferEncoding = readFirstRawHeader(headers, "transfer-encoding") || "";
   const upgrade = readFirstRawHeader(headers, "upgrade") || "";
+  const cacheControl = readFirstRawHeader(headers, "cache-control") || "";
+  const acceptRanges = readFirstRawHeader(headers, "accept-ranges") || "";
 
   if (
     STREAM_CONTENT_PREFIXES.some((p) => contentType.includes(p)) ||
@@ -284,8 +388,30 @@ function detectContentFlags(headers: RawHeaders): void {
     headers.push(["x-content-flag-binary", "1"]);
   }
 
+  if (MINIMAL_PROCESS_CONTENT_PREFIXES.some((p) => contentType.includes(p))) {
+    headers.push(["x-content-flag-minimal-process", "1"]);
+  }
+
   if (upgrade.toLowerCase() === "websocket") {
     headers.push(["x-content-flag-websocket", "1"]);
+  }
+
+  // 标记接受范围请求的资源（视频分段、部分下载）
+  if (acceptRanges.includes("bytes")) {
+    headers.push(["x-content-flag-range-request", "1"]);
+  }
+
+  // 标记 HLS/DASH 流媒体清单
+  if (contentType.includes("application/vnd.apple.mpegurl") ||
+      contentType.includes("application/dash+xml") ||
+      contentType.includes("video/mp2t")) {
+    headers.push(["x-content-flag-media-manifest", "1"]);
+  }
+
+  // 标记配置清单类资源
+  if (contentType.includes("application/json") &&
+      (contentDisposition.includes("attachment") || /\.(?:json|map)$/i.test(contentType))) {
+    headers.push(["x-content-flag-config", "1"]);
   }
 }
 
@@ -426,6 +552,10 @@ function diagnoseResponseCompatibility(
       source: "response_headers",
     });
   }
+
+  // 延展 WAF 检测 — 使用 wafDetection.ts 中的规则表
+  const wafIssues = detectWafFromHeaders(url, status, headers);
+  issues.push(...wafIssues);
 
   // 媒体资源 403 → 可能是 DRM 保护或区域限制
   if ((status === 403 || status === 451) && isMediaResourceUrl(url)) {
@@ -623,6 +753,7 @@ export class BareSessionTransport implements ProxyTransport {
     diagnosticHeaders: RawHeaders;
   }> {
     let lastError: unknown;
+    let lastResponseStatus = 0;
     const startTime = Date.now();
 
     // 仅对文档型幂等请求启用对冲，避免对子资源造成不必要的重复请求
@@ -642,23 +773,34 @@ export class BareSessionTransport implements ProxyTransport {
             remote, method, body, requestHeaders, signal,
           );
         }
-        return await this.requestOnce(remote, method, body, requestHeaders, signal);
+        const result = await this.requestOnce(remote, method, body, requestHeaders, signal);
+        // 对文档型幂等请求重试 5xx（源站抖动或代理 IP 临时受限）
+        if (
+          retryable &&
+          isServerErrorStatus(result.response.status) &&
+          attempt < NETWORK_RETRY_MAX &&
+          !signal?.aborted
+        ) {
+          lastResponseStatus = result.response.status;
+          const delay = NETWORK_RETRY_BASE_DELAY_MS * Math.pow(2, attempt) * 1.5;
+          await sleep(delay);
+          continue;
+        }
+        return result;
       } catch (error) {
         lastError = error;
         if (!retryable || !isNetworkError(error)) throw error;
 
-        // 已达最大重试次数或 signal 已取消，不再重试
         if (attempt >= NETWORK_RETRY_MAX || signal?.aborted) {
           throw error;
         }
 
-        // 指数退避：400, 800, 1600 ms
         const delay = NETWORK_RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
         await sleep(delay);
       }
     }
 
-    throw lastError;
+    throw lastError || new Error(`Server error (${lastResponseStatus}) after retries`);
   }
 
   /**
@@ -679,34 +821,51 @@ export class BareSessionTransport implements ProxyTransport {
     response: TransferrableResponse;
     diagnosticHeaders: RawHeaders;
   }> {
+    const primaryController = new AbortController();
     const hedgeController = new AbortController();
-    const linkedSignal = signal
+    // 主请求和对冲请求必须使用独立取消信号；响应头先返回不代表 body 已读完。
+    // 只取消输掉的请求，避免把赢下来的响应体流一起 abort 成 500。
+    const primarySignal = signal
+      ? anySignal(signal, primaryController.signal)
+      : primaryController.signal;
+    const hedgeSignal = signal
       ? anySignal(signal, hedgeController.signal)
       : hedgeController.signal;
+
+    const abortOtherRequest = (winner: "primary" | "hedge") => {
+      if (winner === "primary") {
+        hedgeController.abort();
+      } else {
+        primaryController.abort();
+      }
+    };
 
     type Safe =
       | { ok: true; res: { response: TransferrableResponse; diagnosticHeaders: RawHeaders }; which: "primary" | "hedge" }
       | { ok: false; err: unknown; which: "primary" | "hedge" };
 
     const safePrimary: Promise<Safe> = this.requestOnce(
-      remote, method, body, requestHeaders, linkedSignal,
+      remote, method, body, requestHeaders, primarySignal,
     )
       .then((res) => ({ ok: true as const, res, which: "primary" as const }))
       .catch((err) => ({ ok: false as const, err, which: "primary" as const }));
 
     // 对冲请求：延迟 HEDGE_DELAY_MS 后发出，给首请求一个先完成的机会
-    const safeHedged: Promise<Safe> = sleep(HEDGE_DELAY_MS).then(() =>
-      this.requestOnce(
-        remote, method, body, requestHeaders, linkedSignal,
-      )
-        .then((res) => ({ ok: true as const, res, which: "hedge" as const }))
-        .catch((err) => ({ ok: false as const, err, which: "hedge" as const })),
-    );
+    const safeHedged: Promise<Safe> = sleep(HEDGE_DELAY_MS).then(async () => {
+      if (hedgeSignal.aborted) {
+        throw new DOMException("Hedged request cancelled", "AbortError");
+      }
+      return this.requestOnce(
+        remote, method, body, requestHeaders, hedgeSignal,
+      );
+    })
+      .then((res) => ({ ok: true as const, res, which: "hedge" as const }))
+      .catch((err) => ({ ok: false as const, err, which: "hedge" as const }));
 
     const first = await Promise.race([safePrimary, safeHedged]);
 
     if (first.ok) {
-      hedgeController.abort();
+      abortOtherRequest(first.which);
       return first.res;
     }
 
@@ -714,7 +873,7 @@ export class BareSessionTransport implements ProxyTransport {
     const second = first.which === "primary" ? await safeHedged : await safePrimary;
 
     if (second.ok) {
-      hedgeController.abort();
+      abortOtherRequest(second.which);
       return second.res;
     }
 
@@ -790,6 +949,12 @@ export class BareSessionTransport implements ProxyTransport {
       return cloudflareChallengePlatformStub(remote);
     }
 
+    // 对 Akamai/DataDome/PerimeterX 等反机器人系统的传感器数据收集请求
+    // 直接返回 204 空响应，避免长期挂起的 POST 请求消耗连接池。
+    if (isBotSensorEndpoint(remote)) {
+      return botSensorEndpointStub();
+    }
+
     let response: TransferrableResponse;
     let diagnosticHeaders: RawHeaders;
     const siteProfile = matchSiteProfile(remote.hostname);
@@ -799,6 +964,7 @@ export class BareSessionTransport implements ProxyTransport {
       ...this.compatibility,
       headerProfile: siteProfile?.headerProfile || null,
     });
+    requestHeaders = withYouTubeDefaultCookies(requestHeaders, remote);
 
     // 注入 WAF 挑战 Cookie（Cloudflare __cf_bm, Akamai ak_bmsc 等）
     // 这些 Cookie 在之前的请求中通过挑战获得，需要在后续请求中携带

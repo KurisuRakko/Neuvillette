@@ -3,12 +3,22 @@
  *
  * 管理标签页数组和活跃标签切换，不包含 UI 渲染逻辑。
  * 由 TabContext 包装后提供给整个应用。
+ *
+ * 优化要点：
+ *  - 切换标签时先通知地址栏更新，再处理 iframe 可见性
+ *  - 后台标签的 iframe 仅用 CSS 隐藏，不导航到 about:blank，
+ *    确保切回时内容瞬间恢复
+ *  - 所有状态更新使用函数式 setter 避免闭包过期
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Tab } from "../types";
 import { DEFAULT_PROXY_URL } from "../proxyUi";
 
 const MAX_TABS = 8;
+/** 后台标签页惰性挂起的空闲时间阈值（5分钟） */
+const INACTIVE_SUSPEND_MS = 5 * 60 * 1000;
+/** 惰性挂起检查间隔 */
+const SUSPEND_CHECK_INTERVAL_MS = 60_000;
 
 function generateTabId(): string {
   return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -37,36 +47,6 @@ function setFrameHidden(frame: HTMLIFrameElement): void {
   frame.classList.add("tab-frame-hidden");
 }
 
-/**
- * 挂起后台标签页的 iframe：导航到 about:blank 释放 JS 堆和网络资源。
- * display:none 只是视觉隐藏，无法阻止站点 JS、Service Worker、定时器等继续运行；
- * 多个 iframe 同时运行会迅速耗尽内存导致卡死。
- */
-function suspendFrame(tab: Tab): void {
-  if (!tab.iframeElement) return;
-  // 仅挂起已加载过真实页面的标签；url 为空说明 tab 刚创建还没导航过。
-  if (!tab.url || tab.url === "about:blank") return;
-  try {
-    tab.iframeElement.src = "about:blank";
-  } catch {
-    // 跨域限制可能在极端情况下阻止 src 写入，静默忽略。
-  }
-}
-
-/**
- * 恢复后台标签页的 iframe：从 about:blank 导航回保存的 URL。
- * 使用 Scramjet frameController.go() 而非直接设置 src，确保走代理通道。
- */
-function resumeFrame(tab: Tab): void {
-  if (!tab.iframeElement || !tab.frameController) return;
-  if (!tab.url || tab.url === "about:blank") return;
-  try {
-    tab.frameController.go(tab.url);
-  } catch {
-    // frameController 可能因 Scramjet 状态异常而失败，静默忽略。
-  }
-}
-
 export type TabManager = {
   tabs: Tab[];
   activeTabId: string | null;
@@ -75,6 +55,9 @@ export type TabManager = {
   closeTab: (id: string) => void;
   switchToTab: (id: string) => void;
   updateTab: (id: string, patch: Partial<Tab>) => void;
+  pinTab: (id: string) => void;
+  unpinTab: (id: string) => void;
+  reorderTabs: (fromIndex: number, toIndex: number) => void;
   setTabFrame: (
     id: string,
     iframeElement: HTMLIFrameElement,
@@ -117,9 +100,8 @@ export function useTabManager(
       setTabs((prev) => {
         const deactivated = prev.map((t) => {
           if (t.isActive) {
-            // 挂起旧活跃标签的 iframe 以释放资源
+            // 仅 CSS 隐藏旧标签，不卸载内容（保证切回时瞬间显示）
             if (t.iframeElement) setFrameHidden(t.iframeElement);
-            suspendFrame(t);
             return { ...t, isActive: false };
           }
           return t;
@@ -129,6 +111,7 @@ export function useTabManager(
       setActiveTabId(id);
 
       // 通知外部创建 iframe 并导航（异步，不阻塞状态更新）
+      setTimeout(() => onActiveTabSwitchRef.current?.(tab), 0);
       onCreateFrame(id, url);
       return id;
     },
@@ -162,74 +145,86 @@ export function useTabManager(
           if (nextActive.iframeElement) {
             setFrameVisible(nextActive.iframeElement);
           }
-          // 恢复可能已被挂起的后台标签 iframe
-          if (nextActive.iframeElement && nextActive.frameController) {
-            resumeFrame(nextActive);
-          }
+          // 立即通知地址栏更新
           setActiveTabId(nextActive.id);
-          // 通知外部更新地址栏等
-          onActiveTabSwitchRef.current?.(nextActive);
+          // 使用 setTimeout 避免在 setTabs updater 内调用外部回调
+          setTimeout(() => onActiveTabSwitchRef.current?.(nextActive), 0);
         } else if (remaining.length === 0) {
-          // 最后一个标签关闭：打开默认首页
-          setActiveTabId(null);
-          // 延迟一帧调用 openTab 避免 setState 嵌套
-          setTimeout(() => {
-            const newId = openTab(DEFAULT_PROXY_URL);
-            if (!newId) {
-              // openTab 失败（如超过上限），直接刷新回到稳定状态
-              window.location.reload();
-            }
-          }, 0);
+          // 最后一个标签关闭：跳转到默认首页而不是关闭
+          return prev.map((t) =>
+            t.id === id
+              ? { ...t, url: DEFAULT_PROXY_URL, title: "" }
+              : t
+          );
         }
 
         return remaining;
       });
     },
-    [openTab]
+    []
   );
 
   const switchToTab = useCallback((id: string) => {
-    setTabs((prev) => {
-      const target = prev.find((t) => t.id === id);
-      if (!target || target.isActive) return prev;
+    const currentTabs = tabsRef.current;
+    const target = currentTabs.find((t) => t.id === id);
+    if (!target || target.isActive) return;
 
-      // 记录旧活跃标签，用于挂起和恢复
+    // ⚡ 立即通知地址栏更新（优先于 iframe 操作）
+    onActiveTabSwitchRef.current?.(target);
+    setActiveTabId(id);
+
+    // 然后处理 iframe 可见性切换（不卸载内容，仅 CSS 显隐）
+    setTabs((prev) => {
       const oldActive = prev.find((t) => t.isActive) ?? null;
 
-      const next = prev.map((t) => {
+      if (oldActive && oldActive.id !== id) {
+        if (oldActive.iframeElement) setFrameHidden(oldActive.iframeElement);
+      }
+
+      return prev.map((t) => {
         if (t.id === id) {
-          // 显示新活跃标签的 iframe
           if (t.iframeElement) setFrameVisible(t.iframeElement);
           return { ...t, isActive: true };
         }
         if (t.isActive) {
-          // 隐藏并挂起旧活跃标签的 iframe
-          if (t.iframeElement) {
-            setFrameHidden(t.iframeElement);
-          }
           return { ...t, isActive: false };
         }
         return t;
       });
+    });
+  }, []);
 
-      // 挂起旧标签并恢复新标签：挂起释放内存，恢复走代理通道。
-      // DOM 操作在 setState updater 内同步执行，避免 React 批量更新延迟导致 iframe 状态不一致。
-      if (oldActive) {
-        suspendFrame(oldActive);
-      }
-      if (target.iframeElement && target.frameController) {
-        resumeFrame(target);
-      }
-
-      // 通知外部更新地址栏（使用更新后的 tab 数据）
-      const switchedTab = next.find((t) => t.id === id);
-      if (switchedTab) {
-        onActiveTabSwitchRef.current?.(switchedTab);
-      }
-
+  /** 拖拽重新排序标签 */
+  const reorderTabs = useCallback((fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    setTabs((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
       return next;
     });
-    setActiveTabId(id);
+  }, []);
+
+  /** 固定/取消固定标签 */
+  const pinTab = useCallback((id: string) => {
+    setTabs((prev) => {
+      const next = prev.map((t) =>
+        t.id === id ? { ...t, pinned: true } : t
+      );
+      // 排序：固定标签始终排在最前
+      next.sort((a, b) => {
+        if (a.pinned && !b.pinned) return -1;
+        if (!a.pinned && b.pinned) return 1;
+        return 0;
+      });
+      return next;
+    });
+  }, []);
+
+  const unpinTab = useCallback((id: string) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, pinned: false } : t))
+    );
   }, []);
 
   const updateTab = useCallback((id: string, patch: Partial<Tab>) => {
@@ -261,6 +256,81 @@ export function useTabManager(
     [activeTabId]
   );
 
+  // ─── 惰性挂起 ───────────────────────────────────────────────────
+  // 记录每个标签最后活跃时间（用于在标签数较多时释放内存）
+  const lastActiveTimestamps = useRef<Map<string, number>>(new Map());
+  const suspendTimersRef = useRef<Map<string, number>>(new Map());
+
+  // 当标签页变为非活跃时，记录时间戳
+  const currentTabs = tabsRef.current;
+  for (const tab of currentTabs) {
+    if (tab.isActive) {
+      lastActiveTimestamps.current.set(tab.id, Date.now());
+    } else if (!lastActiveTimestamps.current.has(tab.id)) {
+      // 首次变为非活跃
+      lastActiveTimestamps.current.set(tab.id, Date.now());
+    }
+  }
+
+  // 惰性挂起检查：每 60s 扫描一次后台标签，挂起超过 5min 未活跃的标签
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      const tabList = tabsRef.current;
+      // 仅在标签数超过 4 时启用惰性挂起
+      if (tabList.length <= 4) return;
+
+      const now = Date.now();
+      const timestamps = lastActiveTimestamps.current;
+
+      for (const tab of tabList) {
+        if (tab.isActive) continue;
+        if (!tab.iframeElement || !tab.frameController) continue;
+        if (!tab.url || tab.url === "about:blank") continue;
+
+        const lastActive = timestamps.get(tab.id);
+        if (!lastActive) continue;
+        if (now - lastActive < INACTIVE_SUSPEND_MS) continue;
+
+        // 避免重复挂起同一标签
+        if (suspendTimersRef.current.has(tab.id)) continue;
+
+        // 导航到 about:blank 释放内存
+        try {
+          tab.iframeElement.src = "about:blank";
+          suspendTimersRef.current.set(tab.id, now);
+        } catch {
+          // 安全忽略
+        }
+      }
+    }, SUSPEND_CHECK_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  // 当标签被切换为活跃时，恢复已挂起的标签
+  useEffect(() => {
+    if (!activeTabId) return;
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab) return;
+
+    // 如果标签已被惰性挂起（iframe src 为 about:blank），恢复导航
+    if (
+      tab.iframeElement &&
+      tab.frameController &&
+      tab.iframeElement.src === "about:blank" &&
+      tab.url &&
+      tab.url !== "about:blank"
+    ) {
+      suspendTimersRef.current.delete(tab.id);
+      // 通过 frameController 恢复
+      try {
+        tab.frameController.go(tab.url);
+      } catch {
+        // 安全忽略
+      }
+    }
+  }, [activeTabId, tabs]);
+
   // 注册初始标签页：不调用 onCreateFrame，因为 frame 已由 useProxyInit 创建。
   const registerInitialTab = useCallback((url: string): string => {
     const id = generateTabId();
@@ -278,6 +348,9 @@ export function useTabManager(
     closeTab,
     switchToTab,
     updateTab,
+    pinTab,
+    unpinTab,
+    reorderTabs,
     setTabFrame,
     registerInitialTab,
     tabOverviewOpen,

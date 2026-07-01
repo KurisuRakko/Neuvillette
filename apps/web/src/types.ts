@@ -142,6 +142,8 @@ export type Tab = {
   favicon?: string;
   isActive: boolean;
   isLoading: boolean;
+  pinned?: boolean;
+  audible?: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   /** iframe DOM 元素，非活跃标签通过 CSS 隐藏 */

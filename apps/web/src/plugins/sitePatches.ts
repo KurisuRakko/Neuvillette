@@ -13,6 +13,7 @@
 import type { InjectionRule } from "./scriptInjector";
 import { createYouTubePatches } from "./youtubePatches";
 import { getAllAntiBotPatches } from "./antiBotPatches";
+import { getExtraSitePatches } from "./extraSitePatches";
 
 export { createYouTubePatches } from "./youtubePatches";
 
@@ -224,6 +225,65 @@ export function createDuckDuckGoPatches(): InjectionRule[] {
 
 const AO3_HOST_PATTERN = /(^|\.)(archiveofourown\.org|ao3\.org)$/;
 
+// 共享的 Function.prototype.toString 守护脚本：
+// Scramjet 的 Function 代理可能把非函数对象（如 navigator）暴露给
+// Function.prototype.toString.call()，导致浏览器抛出 TypeError。
+// 此守护拦截 toString 调用，对非函数 receiver 回退到 Object.prototype.toString，
+// 对 Scramjet proxy 包装过的函数回退到标准的 "[native code]" 字符串，
+// 从而兼容依赖 toString 做原生能力探测的旧版库（如 jQuery 1.9/Sizzle）。
+function createLegacyFunctionToStringGuardScript(): string {
+  return `
+function installLegacyFunctionToStringGuard() {
+  var currentToString = Function.prototype.toString;
+  if (currentToString && currentToString.__neuvilletteSafeToString) return;
+
+  var objectToString = Object.prototype.toString;
+
+  function fallbackFunctionSource(value) {
+    var name = '';
+    try {
+      name = value && value.name ? ' ' + value.name : '';
+    } catch (_) {}
+    return 'function' + name + '() { [native code] }';
+  }
+
+  function shouldUseFallbackFunctionSource(source) {
+    return !source || /^\\s*function\\s+proxy\\b/.test(source);
+  }
+
+  function safeFunctionToString() {
+    if (typeof this !== 'function') {
+      try {
+        return objectToString.call(this);
+      } catch (_) {
+        return '[object Object]';
+      }
+    }
+
+    try {
+      var source = currentToString.call(this);
+      if (!shouldUseFallbackFunctionSource(source)) {
+        return source;
+      }
+    } catch (_) {}
+
+    return fallbackFunctionSource(this);
+  }
+
+  try {
+    Object.defineProperty(safeFunctionToString, '__neuvilletteSafeToString', {
+      value: true
+    });
+    Object.defineProperty(Function.prototype, 'toString', {
+      value: safeFunctionToString,
+      configurable: true,
+      writable: true
+    });
+  } catch (_) {}
+}
+`.trim();
+}
+
 function ao3PatchScript(): string {
 	return `
 (function () {
@@ -321,57 +381,8 @@ function ao3PatchScript(): string {
     } catch (_) {}
   }
 
-  function installLegacyFunctionToStringGuard() {
-    var currentToString = Function.prototype.toString;
-    if (currentToString && currentToString.__neuvilletteAo3SafeToString) return;
-
-    var objectToString = Object.prototype.toString;
-
-    function fallbackFunctionSource(value) {
-      var name = '';
-      try {
-        name = value && value.name ? ' ' + value.name : '';
-      } catch (_) {}
-      return 'function' + name + '() { [native code] }';
-    }
-
-    function shouldUseFallbackFunctionSource(source) {
-      return !source || /^\\s*function\\s+proxy\\b/.test(source);
-    }
-
-    function safeFunctionToString() {
-      if (typeof this !== 'function') {
-        try {
-          return objectToString.call(this);
-        } catch (_) {
-          return '[object Object]';
-        }
-      }
-
-      // AO3 的 jQuery 1.9/Sizzle 会用 toString 做原生能力探测。
-      // 先保留真实函数源码，避免 Scramjet 的 Function 代理把动态函数误当成 native code 重写。
-      try {
-        var source = currentToString.call(this);
-        if (!shouldUseFallbackFunctionSource(source)) {
-          return source;
-        }
-      } catch (_) {}
-
-      // Scramjet 包装过的函数可能只暴露 proxy 外壳；这类函数再回退成旧库期望的原生形状。
-      return fallbackFunctionSource(this);
-    }
-
-    try {
-      Object.defineProperty(safeFunctionToString, '__neuvilletteAo3SafeToString', {
-        value: true
-      });
-      Object.defineProperty(Function.prototype, 'toString', {
-        value: safeFunctionToString,
-        configurable: true,
-        writable: true
-      });
-    } catch (_) {}
-  }
+  ${createLegacyFunctionToStringGuardScript()}
+  installLegacyFunctionToStringGuard();
 
   function installLegacySelectorProbeGuard() {
     if (typeof Element === 'undefined' || !Element.prototype) return;
@@ -443,7 +454,6 @@ function ao3PatchScript(): string {
 
   installLegacyScramjetErrorFilter();
   installLegacyCaughtErrorNoiseFilter();
-  installLegacyFunctionToStringGuard();
   installLegacySelectorProbeGuard();
 
   // 修正相对路径的表单 action（AO3 的搜索/过滤表单可能使用相对路径，
@@ -671,6 +681,33 @@ function xPatchScript(): string {
 (function () {
   if (window.__neuvilletteXPatchesInstalled) return;
   window.__neuvilletteXPatchesInstalled = true;
+
+  // 修复 Function.prototype.toString 在 Scramjet 代理下的兼容性：
+  // X.com 的前端代码会对 navigator 等非函数对象调用 toString 做能力探测，
+  // Scramjet 的 Function 代理会导致 TypeError。此处安装守护使 toString
+  // 对非函数 receiver 安全回退，避免页面初始化阶段崩溃。
+  ${createLegacyFunctionToStringGuardScript()}
+  installLegacyFunctionToStringGuard();
+
+  // 抑制 Scramjet URL 重写器的无害警告：
+  // X.com 使用 data: URI 内联 SVG 及外部字体文件（abs.twimg.com），
+  // Scramjet 的 unrewriteUrl 在回读未经过代理前缀的原始 URL 时会输出
+  // "unrewriteurl: unexpected url" 警告。这些不影响页面功能，仅污染控制台。
+  (function installConsoleNoiseFilter() {
+    if (!window.console || window.console.__neuvilletteXNoiseFilter) return;
+    var originalError = window.console.error;
+    if (typeof originalError !== 'function') return;
+    window.console.error = function () {
+      var msg = arguments[0];
+      if (typeof msg === 'string' && /unrewriteurl: unexpected url/i.test(msg)) return;
+      return originalError.apply(this, arguments);
+    };
+    try {
+      Object.defineProperty(window.console, '__neuvilletteXNoiseFilter', {
+        value: true
+      });
+    } catch (_) {}
+  })();
 
   function reportIssue(kind, message) {
     if (typeof window.__neuvilletteReportIssue === 'function') {
@@ -1044,5 +1081,7 @@ export function getAllSitePatches(): InjectionRule[] {
     ...createCaptchaGuardPatches(),
     // 反机器人系统深度补丁
     ...getAllAntiBotPatches(),
+    // 补充站点补丁
+    ...getExtraSitePatches(),
   ];
 }

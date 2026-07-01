@@ -448,6 +448,209 @@ export function createGeeTestPatches(): InjectionRule[] {
 }
 
 // ================================================================
+// Discord 补丁 — WebSocket + Cloudflare 兼容
+// ================================================================
+
+const DISCORD_HOST_PATTERN =
+  /(^|\.)(discord\.com|discordapp\.com|discordcdn\.com|discord\.gg|discord\.media|discord\.net)$/;
+
+function discordPatchScript(): string {
+  return `
+(function () {
+  if (window.__neuvilletteDiscordPatchInstalled) return;
+  window.__neuvilletteDiscordPatchInstalled = true;
+
+  // Discord 大量依赖 WebSocket 做实时通信。
+  // 代理环境中 WebSocket 通过 Bare 服务器中继，可能遇到连接波动。
+  // 这里增强 WebSocket 的重连兼容性。
+
+  // 监控 WebSocket 错误，在 5 秒内出现 3 次以上连接失败时提示
+  var wsErrors = [];
+  var origWs = window.WebSocket;
+  if (origWs) {
+    window.WebSocket = function(url, protocols) {
+      var ws;
+      try {
+        ws = new origWs(url, protocols);
+      } catch (e) {
+        // 构造失败时上报
+        if (typeof window.__neuvilletteReportIssue === 'function') {
+          window.__neuvilletteReportIssue({
+            kind: 'network_error',
+            message: 'Discord WebSocket 连接失败，实时消息功能可能受限',
+            url: location.href,
+            source: 'dom'
+          });
+        }
+        throw e;
+      }
+      ws.addEventListener('error', function() {
+        var now = Date.now();
+        wsErrors.push(now);
+        // 只保留最近 10 秒的错误记录
+        wsErrors = wsErrors.filter(function(t) { return now - t < 10000; });
+        if (wsErrors.length >= 3) {
+          if (typeof window.__neuvilletteReportIssue === 'function') {
+            window.__neuvilletteReportIssue({
+              kind: 'network_error',
+              message: 'Discord WebSocket 频繁断开，实时消息功能可能不稳定，可尝试刷新页面',
+              url: location.href,
+              source: 'dom'
+            });
+          }
+          wsErrors = [];
+        }
+      });
+      return ws;
+    };
+    window.WebSocket.prototype = origWs.prototype;
+    window.WebSocket.CONNECTING = origWs.CONNECTING;
+    window.WebSocket.OPEN = origWs.OPEN;
+    window.WebSocket.CLOSING = origWs.CLOSING;
+    window.WebSocket.CLOSED = origWs.CLOSED;
+  }
+
+  console.info('[Neuvillette] Discord compatibility patch installed');
+})();
+`.trim();
+}
+
+export function createDiscordPatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: DISCORD_HOST_PATTERN,
+      script: discordPatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ================================================================
+// Google reCAPTCHA / 服务通用补丁
+// ================================================================
+
+const GOOGLE_HOST_PATTERN =
+  /(^|\.)(google\.com|googleapis\.com|gstatic\.com|recaptcha\.net|googleusercontent\.com)$/;
+
+function googlePatchScript(): string {
+  return `
+(function () {
+  if (window.__neuvilletteGooglePatchInstalled) return;
+  window.__neuvilletteGooglePatchInstalled = true;
+
+  // Google 的 reCAPTCHA v2/v3 在代理环境中通常会超时或返回错误。
+  // 除了全局兼容提示外，还需要确保 reCAPTCHA 的 API 调用不会导致页面崩溃。
+
+  // 拦截 grecaptcha API 调用，避免抛出未捕获的异常
+  var _origGrecaptchaReady = null;
+  var checkGrecaptcha = setInterval(function() {
+    if (typeof grecaptcha !== 'undefined' && grecaptcha) {
+      // grecaptcha.ready — 部分站点用此 API 等待 reCAPTCHA 加载
+      if (typeof grecaptcha.ready === 'function' && !grecaptcha.__neuvillettePatched) {
+        var origReady = grecaptcha.ready.bind(grecaptcha);
+        grecaptcha.ready = function(callback) {
+          if (typeof callback === 'function') {
+            setTimeout(function() {
+              try { callback(); } catch(_) {}
+            }, 100);
+          }
+        };
+        grecaptcha.__neuvillettePatched = true;
+      }
+      // grecaptcha.render — 可能因加载失败而调用时崩溃
+      if (typeof grecaptcha.render === 'function' && !grecaptcha.__neuvilletteRenderPatched) {
+        var origRender = grecaptcha.render.bind(grecaptcha);
+        grecaptcha.render = function(container, parameters) {
+          try {
+            return origRender(container, parameters);
+          } catch(e) {
+            console.warn('[Neuvillette] grecaptcha.render failed in proxy context:', e.message);
+            // 返回一个虚拟 widget ID 防止调用方崩溃
+            return -1;
+          }
+        };
+        grecaptcha.__neuvilletteRenderPatched = true;
+      }
+      clearInterval(checkGrecaptcha);
+    }
+  }, 500);
+
+  // 5 秒后停止检查
+  setTimeout(function() { clearInterval(checkGrecaptcha); }, 5000);
+
+  console.info('[Neuvillette] Google compatibility patch installed');
+})();
+`.trim();
+}
+
+export function createGooglePatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: GOOGLE_HOST_PATTERN,
+      script: googlePatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ================================================================
+// OAuth / 弹出窗口通用补丁
+// ================================================================
+
+const OAUTH_POPUP_HOST_PATTERN =
+  /(^|\.)(linkedin\.com|github\.com|gitlab\.com|bitbucket\.org|atlassian\.net|slack\.com|microsoft\.com|live\.com|office\.com|okta\.com|auth0\.com|onelogin\.com)$/;
+
+function oauthPopupPatchScript(): string {
+  return `
+(function () {
+  if (window.__neuvilletteOAuthPatchInstalled) return;
+  window.__neuvilletteOAuthPatchInstalled = true;
+
+  // OAuth 登录流程通常使用 window.open() 打开身份提供商的页面，
+  // 然后通过 postMessage 或 URL 参数回传认证结果。
+  // 在代理 iframe 中，window.open() 被拦截并返回 stub 对象，
+  // 某些 OAuth 库会检测返回的 window 引用是否为 "closed" 并因此
+  // 中止登录流程。这里增强 stub 的行为以兼容严格检查的 OAuth 库。
+
+  // 检查 OAuth 流程的 postMessage 通信
+  window.addEventListener('message', function(event) {
+    // 如果收到 auth0/okta 等常见的 OAuth 回调消息
+    if (event.data && typeof event.data === 'object') {
+      var msg = event.data;
+      if (msg.type === 'authorization_response' || msg.type === 'oidc_response' ||
+          (msg.state && msg.code)) {
+        // OAth 回调已被捕获，通知壳层
+        if (typeof window.__neuvilletteReportIssue === 'function') {
+          window.__neuvilletteReportIssue({
+            kind: 'login_required',
+            message: '检测到 OAuth 认证回调，代理内登录流程可能被阻断，建议在弹出窗口中完成认证',
+            url: location.href,
+            source: 'dom'
+          });
+        }
+      }
+    }
+  });
+
+  console.info('[Neuvillette] OAuth popup compatibility patch installed');
+})();
+`.trim();
+}
+
+export function createOAuthPopupPatches(): InjectionRule[] {
+  return [
+    {
+      hostPattern: OAUTH_POPUP_HOST_PATTERN,
+      script: oauthPopupPatchScript(),
+      position: "head",
+      timing: "immediate",
+    },
+  ];
+}
+
+// ================================================================
 // 组合导出
 // ================================================================
 
@@ -461,5 +664,8 @@ export function getAllAntiBotPatches(): InjectionRule[] {
     ...createAkamaiBotPatches(),
     ...createKasadaPatches(),
     ...createGeeTestPatches(),
+    ...createDiscordPatches(),
+    ...createGooglePatches(),
+    ...createOAuthPopupPatches(),
   ];
 }

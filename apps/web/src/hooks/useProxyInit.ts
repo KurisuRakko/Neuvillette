@@ -20,6 +20,9 @@ import type { NeuvilletteScramjetFrame } from "../scramjet";
 import { getSharedController } from "../multiFrameController";
 
 export type ProxyStatus = "idle" | "loading" | "ready" | "error";
+const PROXY_INIT_GRACE_MS = 12_000;
+
+export type FrameRef = React.RefObject<NeuvilletteScramjetFrame | null>;
 
 export type CreateTabFrameFn = (
   container: HTMLElement,
@@ -36,6 +39,7 @@ export type ProxyInitCallbacks = {
   onUrlChange: (url: string) => void;
   onStage: (stage: string) => void;
   onError: (message: string, issue?: CompatibilityIssue) => void;
+  onInitTimeout?: () => void;
   onNavigate: (url: string) => void;
   onFrameReady: (frame: Awaited<
     ReturnType<typeof import("../scramjet").createScramjetFrame>
@@ -46,7 +50,7 @@ export type ProxyInitCallbacks = {
 };
 
 export type ProxyInitResult = {
-  frameRef: React.RefObject<NeuvilletteScramjetFrame | null>;
+  frameRef: FrameRef;
   /** 在所有一次性启动完成后可用的帧工厂（用于创建额外的标签页 iframe） */
   createTabFrameRef: React.RefObject<CreateTabFrameFn | null>;
 };
@@ -60,6 +64,7 @@ export function useProxyInit(callbacks: ProxyInitCallbacks): ProxyInitResult {
     onUrlChange,
     onStage,
     onError,
+    onInitTimeout,
     onNavigate,
     onFrameReady,
     setProxyStatus,
@@ -76,9 +81,22 @@ export function useProxyInit(callbacks: ProxyInitCallbacks): ProxyInitResult {
     }
 
     let active = true;
+    let initTimeout: number | null = null;
+    const clearInitTimeout = () => {
+      if (initTimeout === null) return;
+      window.clearTimeout(initTimeout);
+      initTimeout = null;
+    };
+
     setProxyStatus("loading");
     setMessage("");
     setFailureNotice(null);
+    initTimeout = window.setTimeout(() => {
+      if (!active || frameRef.current) return;
+      // 初始化可能卡在第三方代理运行时内部；先释放 UI，后台继续等待完成。
+      setMessage("代理还在准备中，主页可以先输入搜索内容");
+      onInitTimeout?.();
+    }, PROXY_INIT_GRACE_MS);
 
     // 在 effect 作用域捕获模块引用，供 .then() 闭包使用
     let moduleCreateFrameForTab: typeof import("../scramjet").createFrameForTab;
@@ -115,6 +133,7 @@ export function useProxyInit(callbacks: ProxyInitCallbacks): ProxyInitResult {
       })
       .then(async (frame) => {
         if (!active || !frame) return;
+        clearInitTimeout();
         frameRef.current = frame;
         performance.mark("proxy-ready");
         setProxyStatus("ready");
@@ -142,6 +161,7 @@ export function useProxyInit(callbacks: ProxyInitCallbacks): ProxyInitResult {
       })
       .catch((error: unknown) => {
         if (!active) return;
+        clearInitTimeout();
         setProxyStatus("error");
         setFailureNotice(
           initializationFailedNotice(
@@ -152,6 +172,7 @@ export function useProxyInit(callbacks: ProxyInitCallbacks): ProxyInitResult {
 
     return () => {
       active = false;
+      clearInitTimeout();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.authenticated, session?.user?.id, session?.transportToken, initialTarget]);

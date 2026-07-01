@@ -25,16 +25,25 @@ async function submitAddressNavigation(
   targetUrl: string
 ): Promise<void> {
   const addressInput = page.locator(".address-field input");
-  await expect(addressInput).toBeVisible({ timeout: 15_000 });
-  await addressInput.fill(targetUrl);
+  if (await addressInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await addressInput.fill(targetUrl);
 
-  // 地址栏在真实导航时可能被 React 重新挂载；提交表单能保留同一条产品路径，
-  // 同时避免 Playwright 等待旧 input 的 Enter 事件导致偶发 detach。
-  await page.locator(".address-form").evaluate((form) => {
-    if (form instanceof HTMLFormElement) {
-      form.requestSubmit();
-    }
+    // 地址栏在真实导航时可能被 React 重新挂载；提交表单能保留同一条产品路径，
+    // 同时避免 Playwright 等待旧 input 的 Enter 事件导致偶发 detach。
+    await page.locator(".address-form").evaluate((form) => {
+      if (form instanceof HTMLFormElement) {
+        form.requestSubmit();
+      }
+    });
+    return;
+  }
+
+  const starterSearch = page.getByRole("textbox", {
+    name: "Neuvillette search"
   });
+  await expect(starterSearch).toBeVisible({ timeout: 15_000 });
+  await starterSearch.fill(targetUrl);
+  await page.getByRole("button", { name: "Search" }).click();
 }
 
 test.describe("compatibility smoke", () => {
@@ -42,6 +51,9 @@ test.describe("compatibility smoke", () => {
     await page.goto("/");
     await expect(page.locator(".login-gate")).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".login-gate h1")).toHaveText(PRODUCT_NAME);
+    await expect(page.locator(".login-gate p").first()).toHaveText(
+      "Discover. Innovate. Implementation."
+    );
     await expect(page.getByText("Powered by DuckDuckGo Lite")).toBeHidden();
   });
 
@@ -98,6 +110,13 @@ test.describe("compatibility smoke", () => {
       "https://www.youtube.com/",
       { timeout: 10_000 }
     );
+    await expect(page.locator(".address-display-title")).toHaveText(
+      /^(youtube\.com|YouTube)$/,
+      { timeout: 10_000 }
+    );
+    await expect(page.locator(".tab-chip.active .chip-label")).not.toHaveText(
+      PRODUCT_NAME
+    );
   });
 
   test("Neuvillette shell still accepts direct URLs", async ({ page }) => {
@@ -113,6 +132,65 @@ test.describe("compatibility smoke", () => {
       "https://example.com/",
       { timeout: 10_000 }
     );
+  });
+
+  test("current status shows observed traffic instead of static network estimates", async ({ page }) => {
+    await page.goto("/auth/dev-login");
+    await page.waitForURL("/", { timeout: 10_000 });
+
+    const searchInput = page.getByRole("textbox", { name: "Neuvillette search" });
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
+    await searchInput.fill("https://example.com/");
+    await page.getByRole("button", { name: "Search" }).click();
+
+    const currentStatus = page.locator(".current-status");
+    await expect(currentStatus).toBeVisible({ timeout: 10_000 });
+    await expect(currentStatus.locator(".status-label")).toHaveText(/^(在线|收发中)$/);
+    await expect(currentStatus.locator(".status-detail")).not.toContainText("Mbps");
+    await expect(currentStatus.locator(".status-detail")).not.toContainText("ONLINE");
+    await expect(currentStatus).toHaveAttribute(
+      "title",
+      /当前实际接收：/
+    );
+  });
+
+  test("proxy frames force reduced motion for target pages", async ({ page }) => {
+    await page.goto("/auth/dev-login");
+    await page.waitForURL("/", { timeout: 10_000 });
+
+    const searchInput = page.getByRole("textbox", { name: "Neuvillette search" });
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
+    await searchInput.fill("https://example.com/");
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page.locator(".address-field input")).toHaveValue(
+      "https://example.com/",
+      { timeout: 10_000 }
+    );
+
+    await expect
+      .poll(async () => {
+        for (const frame of page.frames()) {
+          if (frame === page.mainFrame()) continue;
+          try {
+            const state = await frame.evaluate(() => ({
+              reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+              noPreference: window.matchMedia("(prefers-reduced-motion: no-preference)").matches,
+              styleInstalled: Boolean(
+                document.getElementById("__neuvillette_reduced_motion")
+              )
+            }));
+            if (state.styleInstalled) return state;
+          } catch {
+            // 后台/卸载中的 frame 可能短暂不可访问，继续等活跃代理页。
+          }
+        }
+        return null;
+      })
+      .toEqual({
+        reduce: true,
+        noPreference: false,
+        styleInstalled: true
+      });
   });
 
   test("topbar search home button returns to the starter page and collapse stays on the right", async ({ page }) => {
@@ -188,7 +266,8 @@ test.describe("compatibility smoke", () => {
       "vp-frame-enter"
     );
 
-    await topbar.getByRole("button", { name: "设置" }).click();
+    await topbar.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "设置" }).click();
     const appSettingsDialog = page.getByRole("dialog", { name: "设置" });
     await expect(appSettingsDialog).toBeVisible();
     await expect(appSettingsDialog).toHaveCSS(
@@ -206,9 +285,10 @@ test.describe("compatibility smoke", () => {
     await expect(topbar.getByRole("button", { name: "回到搜索主页" }))
       .toBeVisible();
     const topbarButtons = topbar.locator("button.icon-button");
-    await expect(topbarButtons).toHaveCount(3);
+    await expect(topbarButtons).toHaveCount(4);
     await expect(topbarButtons.nth(0)).toHaveAttribute("aria-label", "返回");
-    await expect(topbarButtons.nth(1)).toHaveAttribute("aria-label", "设置");
+    await expect(topbarButtons.nth(1)).toHaveAttribute("aria-label", "标签页总览");
+    await expect(topbarButtons.nth(2)).toHaveAttribute("aria-label", "更多");
     await expect(topbarButtons.last()).toHaveAttribute("aria-label", "收起顶栏");
     await topbarButtons.last().click();
     const floatingControl = page.locator(".floating-control");
@@ -266,7 +346,8 @@ test.describe("compatibility smoke", () => {
 
     const topbar = page.locator(".topbar");
     await expect(topbar).toBeVisible({ timeout: 10_000 });
-    await topbar.getByRole("button", { name: "设置" }).click();
+    await topbar.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "设置" }).click();
 
     const dialog = page.getByRole("dialog", { name: "设置" });
     await expect(dialog).toBeVisible();
@@ -298,7 +379,8 @@ test.describe("compatibility smoke", () => {
       "https://example.com/",
       { timeout: 10_000 }
     );
-    await topbar.getByRole("button", { name: "设置" }).click();
+    await topbar.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "设置" }).click();
     await expect(dialog.getByRole("checkbox", { name: /屏蔽 WebRTC/ }))
       .toBeChecked();
   });
@@ -354,6 +436,7 @@ test.describe("compatibility smoke", () => {
     );
 
     // 代理页活跃时注入 iframe 会发出的 URL 变化事件，稳定模拟 Google 验证页。
+    // 单标签页时消息源校验放行主窗口 postMessage（多标签才严格限定活跃 iframe）。
     await page.evaluate(() => {
       window.postMessage(
         {
@@ -382,6 +465,39 @@ test.describe("compatibility smoke", () => {
     await page.waitForURL("/", { timeout: 10_000 });
     await submitAddressNavigation(page, "https://example.com/");
 
+    await expect.poll(() => diagnoseCalls).toBe(0);
+  });
+
+  test("more menu details shows readonly frontend status", async ({ page }) => {
+    let diagnoseCalls = 0;
+    await page.route("**/api/proxy/diagnose**", async (route) => {
+      diagnoseCalls += 1;
+      await route.continue();
+    });
+
+    await page.goto("/auth/dev-login");
+    await page.waitForURL("/", { timeout: 10_000 });
+    const searchInput = page.getByRole("textbox", { name: "Neuvillette search" });
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
+    await searchInput.fill("https://example.com/");
+    await page.getByRole("button", { name: "Search" }).click();
+
+    const topbar = page.locator(".topbar");
+    await expect(topbar).toBeVisible({ timeout: 10_000 });
+    await topbar.getByRole("button", { name: "更多" }).click();
+    await page.getByRole("menuitem", { name: "详细信息" }).click();
+
+    await expect(page.locator(".more-menu-header")).toContainText("详细信息");
+    await expect(page.locator(".details-section").filter({ hasText: "总览" }))
+      .toContainText("example.com");
+    await expect(page.locator(".details-section").filter({ hasText: "标签页" }))
+      .toContainText("标签总数");
+    await expect(page.locator(".details-scroll")).not.toContainText(
+      /transportToken|secret|Bearer [A-Za-z0-9._-]+/
+    );
+
+    await page.getByRole("button", { name: "返回更多菜单" }).click();
+    await expect(page.getByRole("menuitem", { name: "历史记录" })).toBeVisible();
     await expect.poll(() => diagnoseCalls).toBe(0);
   });
 
@@ -449,8 +565,9 @@ test.describe("compatibility smoke", () => {
     await expect(page.getByRole("link", { name: "直接打开" })).toBeVisible();
     await page.getByRole("button", { name: "在代理内尝试" }).click();
 
-    await expect(page.locator(".proxy-failure-state")).toBeHidden({
-      timeout: 5_000
+    // 等待离场动画完成后再检查（proxy-failure-state.closing 会在动画期间保留 DOM）
+    await expect(page.locator(".proxy-failure-state:not(.closing)")).toBeHidden({
+      timeout: 8_000
     });
     await page.waitForTimeout(500);
     expect(diagnoseCalls).toBe(1);

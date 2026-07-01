@@ -3,8 +3,10 @@ import {
   ADVANCED_COMPATIBILITY_STORAGE_KEY,
   DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
   FLOATING_CONTROL_POSITION_STORAGE_KEY,
+  SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY,
   THEME_MODE_STORAGE_KEY,
   TOOLBAR_COLLAPSED_STORAGE_KEY,
+  USER_AGENT_DEFAULT_VERSION_STORAGE_KEY,
   clampFloatingControlPosition,
   defaultFloatingControlPosition,
   parseAdvancedCompatibilityPreferences,
@@ -71,7 +73,29 @@ describe("ui preferences", () => {
       fingerprintGuard: false,
       sitePatches: true,
       webSocketProxy: true,
-      navigationPreflight: false
+      navigationPreflight: false,
+      userAgentMode: "debian-firefox-132-esr",
+      searchEngine: "google"
+    });
+  });
+
+  it("migrates the old browser UA default to Debian Firefox ESR once", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      ADVANCED_COMPATIBILITY_STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
+        userAgentMode: "browser",
+      })
+    );
+
+    expect(readAdvancedCompatibilityPreference(storage)).toMatchObject({
+      userAgentMode: "debian-firefox-132-esr",
+    });
+
+    storage.setItem(USER_AGENT_DEFAULT_VERSION_STORAGE_KEY, "1");
+    expect(readAdvancedCompatibilityPreference(storage)).toMatchObject({
+      userAgentMode: "browser",
     });
   });
 
@@ -87,6 +111,7 @@ describe("ui preferences", () => {
         blockWebRtc: true,
         fingerprintGuard: true,
         acceptLanguage: "zh-CN",
+        userAgentMode: "debian-firefox-132-esr",
         serviceWorkerMode: "strict-hide",
         sitePatches: "bad"
       })
@@ -96,6 +121,7 @@ describe("ui preferences", () => {
       blockWebRtc: true,
       fingerprintGuard: true,
       acceptLanguage: "zh-CN",
+      userAgentMode: "debian-firefox-132-esr",
       serviceWorkerMode: "strict-hide",
       sitePatches: true
     });
@@ -114,6 +140,34 @@ describe("ui preferences", () => {
       webSocketProxy: false,
       navigationPreflight: true
     });
+  });
+
+  it("migrates the old DuckDuckGo default to Google once", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      ADVANCED_COMPATIBILITY_STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
+        searchEngine: "ddg-lite"
+      })
+    );
+
+    expect(readAdvancedCompatibilityPreference(storage).searchEngine).toBe(
+      "google"
+    );
+
+    writeAdvancedCompatibilityPreference(
+      {
+        ...DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES,
+        searchEngine: "ddg-lite"
+      },
+      storage
+    );
+
+    expect(storage.getItem(SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY)).toBe("2");
+    expect(readAdvancedCompatibilityPreference(storage).searchEngine).toBe(
+      "ddg-lite"
+    );
   });
 
   it("parses and stores floating control position", () => {

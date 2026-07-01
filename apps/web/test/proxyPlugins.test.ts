@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { createChromeApiStubsScript } from "../src/plugins/chromeApiStubs";
 import { createDomSanitizerScript } from "../src/plugins/domSanitizer";
 import { createDynamicContentScript } from "../src/plugins/dynamicContent";
 import { shouldInstallFingerprintGuard } from "../src/plugins/fingerprintGuard";
+import { createReducedMotionScript } from "../src/plugins/reducedMotionPlugin";
 import {
   bridgeSameOriginLinkClick,
   bridgeSameOriginGetFormSubmit,
@@ -117,6 +119,39 @@ describe("proxy injected plugins", () => {
 
     expect(() => runInjectedScript(createDomSanitizerScript(), env)).not.toThrow();
     expect(env.navigator).not.toHaveProperty("serviceWorker");
+  });
+
+  it("forces reduced motion inside rendered proxy pages", () => {
+    const appended: Array<{ id?: string; textContent?: string }> = [];
+    const documentStub = {
+      readyState: "complete",
+      head: {
+        appendChild: (node: { id?: string; textContent?: string }) => {
+          appended.push(node);
+          return node;
+        }
+      },
+      createElement: () => ({ id: "", textContent: "" }),
+      getElementById: () => null,
+      addEventListener: () => undefined
+    };
+    const env = createScriptEnvironment();
+    env.document = documentStub;
+
+    runInjectedScript(createReducedMotionScript(), env);
+
+    const matchMedia = env.window.matchMedia as (query: string) => {
+      matches: boolean;
+      media: string;
+    };
+    expect(matchMedia("(prefers-reduced-motion: reduce)").matches).toBe(true);
+    expect(matchMedia("(prefers-reduced-motion: no-preference)").matches).toBe(false);
+    expect(appended[0]?.id).toBe("__neuvillette_reduced_motion");
+    expect(appended[0]?.textContent).toContain("animation-duration:0.01ms");
+  });
+
+  it("keeps Chrome API stubs parseable after template escaping", () => {
+    expect(() => Function(createChromeApiStubsScript())).not.toThrow();
   });
 
   it("posts navigation messages to the captured parent after escape windows are masked", () => {

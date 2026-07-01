@@ -12,7 +12,10 @@ import {
   X
 } from "lucide-react";
 import { PRODUCT_NAME } from "./branding";
-import { DEFAULT_PROXY_PLACEHOLDER, PUBLIC_X_LANDING_URL } from "./proxyUi";
+import {
+  DEFAULT_PROXY_PLACEHOLDER,
+  PUBLIC_X_LANDING_URL
+} from "./proxyUi";
 
 const WALLPAPER_STORAGE_KEY = "neuvillette_wallpaper";
 const BLUR_STORAGE_KEY = "neuvillette_blur";
@@ -42,6 +45,26 @@ const STARTER_SHORTCUTS: ReadonlyArray<{
     label: "AO3",
     url: "https://archiveofourown.org/",
     iconSrc: "https://archiveofourown.org/favicon.ico"
+  },
+  {
+    label: "Google",
+    url: "https://www.google.com/",
+    iconSrc: "https://www.google.com/favicon.ico"
+  },
+  {
+    label: "Google 学术",
+    url: "https://scholar.google.com/",
+    iconSrc: "https://scholar.google.com/favicon.ico"
+  },
+  {
+    label: "Wikipedia",
+    url: "https://www.wikipedia.org/",
+    iconSrc: "https://www.wikipedia.org/favicon.ico"
+  },
+  {
+    label: "rakko.cn",
+    url: "https://rakko.cn/",
+    iconSrc: "https://rakko.cn/favicon.ico"
   }
 ];
 
@@ -167,19 +190,20 @@ export function RakkoSearchHome({
   }, []);
 
   useEffect(() => {
-    if (phase !== "main" || settingsOpen || disabled) return;
+    if (phase !== "main" || settingsOpen) return;
 
     const focusTimer = window.setTimeout(() => {
       searchInputRef.current?.focus();
     }, skipIntro ? 0 : 220);
 
     return () => window.clearTimeout(focusTimer);
-  }, [disabled, phase, settingsOpen, skipIntro]);
+  }, [phase, settingsOpen, skipIntro]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = query.trim();
     if (!trimmed) return;
+    if (disabled) return;
     onBeforeNavigate?.();
     // 先播放离场动画，再导航
     if (!exitClosing) {
@@ -334,7 +358,6 @@ export function RakkoSearchHome({
                       placeholder={DEFAULT_PROXY_PLACEHOLDER}
                       spellCheck={false}
                       autoComplete="off"
-                      disabled={disabled}
                       aria-label={`${PRODUCT_NAME} search`}
                     />
                   </label>

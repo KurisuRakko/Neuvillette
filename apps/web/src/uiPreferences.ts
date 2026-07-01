@@ -5,12 +5,20 @@ export const FLOATING_CONTROL_POSITION_STORAGE_KEY =
 export const THEME_MODE_STORAGE_KEY = "neuvillette:theme-mode";
 export const ADVANCED_COMPATIBILITY_STORAGE_KEY =
   "neuvillette:advanced-compatibility";
+export const SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY =
+  "neuvillette:search-engine-default-version";
+export const USER_AGENT_DEFAULT_VERSION_STORAGE_KEY =
+  "neuvillette:user-agent-default-version";
+const CURRENT_SEARCH_ENGINE_DEFAULT_VERSION = "2";
+const CURRENT_USER_AGENT_DEFAULT_VERSION = "1";
 
 export const UI_PREFERENCE_STORAGE_KEYS = [
   TOOLBAR_COLLAPSED_STORAGE_KEY,
   FLOATING_CONTROL_POSITION_STORAGE_KEY,
   THEME_MODE_STORAGE_KEY,
-  ADVANCED_COMPATIBILITY_STORAGE_KEY
+  ADVANCED_COMPATIBILITY_STORAGE_KEY,
+  SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY,
+  USER_AGENT_DEFAULT_VERSION_STORAGE_KEY
 ] as const;
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -18,6 +26,19 @@ export type AcceptLanguageMode = "browser" | "zh-CN" | "en-US" | "none";
 export type ServiceWorkerCompatibilityMode = "compat-stub" | "strict-hide";
 export type RequestTimeoutMode = "default" | "15s" | "30s" | "60s" | "120s";
 export type SearchEngineMode = "ddg-lite" | "google";
+export type UserAgentMode = "browser" | "debian-firefox-132-esr";
+
+export const DEBIAN_FIREFOX_ESR_USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0";
+
+export function customUserAgentForMode(mode: UserAgentMode): string | null {
+  switch (mode) {
+    case "debian-firefox-132-esr":
+      return DEBIAN_FIREFOX_ESR_USER_AGENT;
+    case "browser":
+      return null;
+  }
+}
 
 export type AdvancedCompatibilityPreferences = {
   /** 兼容优先默认允许 WebRTC；需要隐私时再手动屏蔽。 */
@@ -30,6 +51,8 @@ export type AdvancedCompatibilityPreferences = {
   popupNavigationGuard: boolean;
   serviceWorkerMode: ServiceWorkerCompatibilityMode;
   originRefererRewrite: boolean;
+  /** 代理请求和页面 navigator 使用的 User-Agent 配置。 */
+  userAgentMode: UserAgentMode;
   clientHints: boolean;
   secFetchHeaders: boolean;
   acceptLanguage: AcceptLanguageMode;
@@ -89,6 +112,7 @@ export const DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES:
     popupNavigationGuard: true,
     serviceWorkerMode: "compat-stub",
     originRefererRewrite: true,
+    userAgentMode: "debian-firefox-132-esr",
     clientHints: true,
     secFetchHeaders: true,
     acceptLanguage: "browser",
@@ -99,7 +123,7 @@ export const DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES:
     reducedMotion: false,
     requestTimeout: "default",
     saveHistory: true,
-    searchEngine: "ddg-lite",
+    searchEngine: "google",
   };
 
 function safeLocalStorage(): Storage | null {
@@ -159,6 +183,12 @@ function normalizeSearchEngineMode(value: unknown): SearchEngineMode {
     : DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.searchEngine;
 }
 
+function normalizeUserAgentMode(value: unknown): UserAgentMode {
+  return value === "browser" || value === "debian-firefox-132-esr"
+    ? value
+    : DEFAULT_ADVANCED_COMPATIBILITY_PREFERENCES.userAgentMode;
+}
+
 export function normalizeAdvancedCompatibilityPreferences(
   value: unknown
 ): AdvancedCompatibilityPreferences {
@@ -186,6 +216,7 @@ export function normalizeAdvancedCompatibilityPreferences(
       value.originRefererRewrite,
       defaults.originRefererRewrite
     ),
+    userAgentMode: normalizeUserAgentMode(value.userAgentMode),
     clientHints: normalizeBoolean(value.clientHints, defaults.clientHints),
     secFetchHeaders: normalizeBoolean(
       value.secFetchHeaders,
@@ -230,9 +261,35 @@ export function parseAdvancedCompatibilityPreferences(
 export function readAdvancedCompatibilityPreference(
   storage: StorageLike | null = safeLocalStorage()
 ): AdvancedCompatibilityPreferences {
-  return parseAdvancedCompatibilityPreferences(
+  const preferences = parseAdvancedCompatibilityPreferences(
     storage?.getItem(ADVANCED_COMPATIBILITY_STORAGE_KEY) || null
   );
+  const searchDefaultVersion = storage?.getItem(
+    SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY
+  );
+  const userAgentDefaultVersion = storage?.getItem(
+    USER_AGENT_DEFAULT_VERSION_STORAGE_KEY
+  );
+
+  // 旧版本会在首次启动时把 ddg-lite 默认值写进 localStorage。
+  // 没有迁移标记时把旧默认升级为 Google；用户之后手动切回 DuckDuckGo 会被保留。
+  if (
+    preferences.searchEngine === "ddg-lite" &&
+    searchDefaultVersion !== CURRENT_SEARCH_ENGINE_DEFAULT_VERSION
+  ) {
+    preferences.searchEngine = "google";
+  }
+
+  // 旧版本默认跟随当前浏览器 UA；迁移到 Debian Firefox ESR，减少线上代理
+  // 因本机浏览器或 Headless 特征暴露导致的兼容问题。
+  if (
+    preferences.userAgentMode === "browser" &&
+    userAgentDefaultVersion !== CURRENT_USER_AGENT_DEFAULT_VERSION
+  ) {
+    preferences.userAgentMode = "debian-firefox-132-esr";
+  }
+
+  return { ...preferences };
 }
 
 export function writeAdvancedCompatibilityPreference(
@@ -242,6 +299,14 @@ export function writeAdvancedCompatibilityPreference(
   storage?.setItem(
     ADVANCED_COMPATIBILITY_STORAGE_KEY,
     JSON.stringify(normalizeAdvancedCompatibilityPreferences(preferences))
+  );
+  storage?.setItem(
+    SEARCH_ENGINE_DEFAULT_VERSION_STORAGE_KEY,
+    CURRENT_SEARCH_ENGINE_DEFAULT_VERSION
+  );
+  storage?.setItem(
+    USER_AGENT_DEFAULT_VERSION_STORAGE_KEY,
+    CURRENT_USER_AGENT_DEFAULT_VERSION
   );
 }
 

@@ -16,8 +16,10 @@ import {
   canonicalizeFrameReportedProxyUrl,
   getGoogleChallengeInfo,
   isInternalBrowserUrl,
+  isRakkoSearchHomeUrl,
   replaceShellUrlTarget,
 } from "../proxyUi";
+import { displayTitleForPage } from "../pageTitle";
 import { maybeTriggerCompatibilityToast } from "../useCompatibilityToast";
 
 /**
@@ -107,6 +109,13 @@ export function useTabFrameFactory({
         forward: () => frame.forward(),
         reload: () => frame.reload(),
       });
+      if (isRakkoSearchHomeUrl(url)) {
+        tm.updateTab(tabId, {
+          title: displayTitleForPage("", url),
+          isLoading: false,
+        });
+        return;
+      }
       frame.go(url);
     },
     [

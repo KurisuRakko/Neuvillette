@@ -18,7 +18,8 @@ import type {
   RequestTimeoutMode,
   SearchEngineMode,
   ServiceWorkerCompatibilityMode,
-  ThemeMode
+  ThemeMode,
+  UserAgentMode
 } from "./uiPreferences";
 
 type AppSettingsPanelProps = {
@@ -249,8 +250,8 @@ export function AppSettingsPanel({
                 })
               }
             >
-              <option value="ddg-lite">DuckDuckGo Lite</option>
               <option value="google">Google</option>
+              <option value="ddg-lite">DuckDuckGo Lite</option>
             </select>
           </label>
         </section>
@@ -391,6 +392,24 @@ export function AppSettingsPanel({
               updateCompatibility({ originRefererRewrite })
             }
           />
+          <label className="settings-select-row">
+            <span>
+              <strong>User-Agent</strong>
+              <small>控制请求头和页面 navigator.userAgent</small>
+            </span>
+            <select
+              value={advancedCompatibility.userAgentMode}
+              onChange={(event) =>
+                updateCompatibility({
+                  userAgentMode:
+                    event.currentTarget.value as UserAgentMode
+                })
+              }
+            >
+              <option value="browser">跟随浏览器</option>
+              <option value="debian-firefox-132-esr">Debian Firefox 132 ESR</option>
+            </select>
+          </label>
           <CompatibilityToggle
             checked={advancedCompatibility.clientHints}
             label="Client Hints 补齐"

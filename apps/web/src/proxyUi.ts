@@ -91,7 +91,8 @@ const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//;
 const HOST_LIKE_PATTERN =
   /^(\[[^\]]+\]|localhost|\d{1,3}(?:\.\d{1,3}){3}|[^\s/]+\.[^\s/]+)(?::\d+)?(?:[/?#]|$)/i;
 
-export const DEFAULT_PROXY_URL = "https://lite.duckduckgo.com/lite/";
+export const DEFAULT_PROXY_URL = "https://www.google.com/";
+export const RAKKO_HOME_URL = "https://neuvillette.static.rakko.cn/";
 export const PUBLIC_X_LANDING_URL = "https://x.com/home";
 export const DEFAULT_PROXY_PLACEHOLDER = "Search with Neuvillette or enter a URL";
 export const COMPATIBILITY_WARNING_PREFIX = "兼容提示：";
@@ -149,7 +150,7 @@ function parseDuckDuckGoRelativeTargetUrl(
   if (!isDuckDuckGoBase) return null;
 
   try {
-    return new URL(url, DEFAULT_PROXY_URL);
+    return new URL(url, "https://lite.duckduckgo.com/lite/");
   } catch {
     return null;
   }
@@ -234,7 +235,7 @@ function canonicalizeXLandingUrl(url: string): string {
 }
 
 export function createDuckDuckGoSearchUrl(query: string): string {
-  const url = new URL(DEFAULT_PROXY_URL);
+  const url = new URL("https://lite.duckduckgo.com/lite/");
   url.searchParams.set("q", query.trim());
   return url.href;
 }
@@ -242,7 +243,7 @@ export function createDuckDuckGoSearchUrl(query: string): string {
 /** 根据用户设置的搜索引擎构造搜索 URL。 */
 export function createSearchUrl(query: string): string {
   // 直接从 localStorage 读取，避免 React 状态线程传导
-  let searchEngine = "ddg-lite";
+  let searchEngine = "google";
   try {
     const storage = globalThis.localStorage;
     if (storage) {
@@ -259,13 +260,13 @@ export function createSearchUrl(query: string): string {
   }
 
   const trimmed = query.trim();
-  if (searchEngine === "google") {
-    const url = new URL("https://www.google.com/search");
+  if (searchEngine === "ddg-lite" || searchEngine === "duckduckgo") {
+    const url = new URL("https://lite.duckduckgo.com/lite/");
     url.searchParams.set("q", trimmed);
     return url.href;
   }
-  // 默认 DuckDuckGo Lite
-  const url = new URL(DEFAULT_PROXY_URL);
+  // 默认 Google，避免没有设置时又回到 DuckDuckGo。
+  const url = new URL("https://www.google.com/search");
   url.searchParams.set("q", trimmed);
   return url.href;
 }
@@ -295,7 +296,7 @@ export function canonicalizeDuckDuckGoUrl(url: string, baseUrl?: string): string
   if (query) return createDuckDuckGoSearchUrl(query);
 
   // 只把 DuckDuckGo 首页/搜索入口收敛到 Lite，避免误伤 /l/?uddg=... 等结果跳转路径。
-  return isDuckDuckGoHomePath(parsed.pathname) ? DEFAULT_PROXY_URL : parsed.href;
+  return isDuckDuckGoHomePath(parsed.pathname) ? "https://lite.duckduckgo.com/lite/" : parsed.href;
 }
 
 export function canonicalizeProxyTargetUrl(
@@ -402,7 +403,7 @@ export function consumePendingProxyTarget(): string | null {
 
 export function normalizeAddressInput(input: string): string {
   const trimmed = input.trim();
-  if (!trimmed) return DEFAULT_PROXY_URL;
+  if (!trimmed) return RAKKO_HOME_URL;
 
   if (URL_SCHEME_PATTERN.test(trimmed) || HOST_LIKE_PATTERN.test(trimmed)) {
     return canonicalizeProxyTargetUrl(trimmed);
@@ -446,9 +447,19 @@ export function isRakkoSearchHomeUrl(url: string): boolean {
   const parsed = parseHttpTargetUrl(url);
   if (!parsed) return !url.trim();
 
+  const host = parsed.hostname.toLowerCase();
+  if (host === "neuvillette.static.rakko.cn" && isRootPath(parsed.pathname)) {
+    return true;
+  }
+
+  // Google 首页（无搜索词）
+  if (host === "www.google.com" && isRootPath(parsed.pathname) && !parsed.searchParams.get("q")?.trim()) {
+    return true;
+  }
+
   // 首页仅覆盖 DuckDuckGo Lite 空白页，不接管真实搜索结果页。
   return (
-    parsed.hostname.toLowerCase() === LITE_DUCKDUCKGO_HOST &&
+    host === LITE_DUCKDUCKGO_HOST &&
     isDuckDuckGoHomePath(parsed.pathname) &&
     !parsed.searchParams.get("q")?.trim()
   );

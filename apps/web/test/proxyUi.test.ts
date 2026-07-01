@@ -7,6 +7,7 @@ import {
   createCompatibilityWarning,
   DEFAULT_PROXY_PLACEHOLDER,
   DEFAULT_PROXY_URL,
+  RAKKO_HOME_URL,
   PUBLIC_X_LANDING_URL,
   decodeProxyPathTarget,
   getCompatibilityWarningForResponse,
@@ -179,13 +180,13 @@ describe("proxy UI helpers", () => {
     ).toContain("frame-ancestors");
   });
 
-  it("uses Neuvillette as the default shell over DuckDuckGo Lite", () => {
+  it("uses Google as the default search engine", () => {
     expect(DEFAULT_PROXY_PLACEHOLDER).toBe(
       "Search with Neuvillette or enter a URL"
     );
-    expect(normalizeAddressInput("")).toBe(DEFAULT_PROXY_URL);
+    expect(normalizeAddressInput("")).toBe(RAKKO_HOME_URL);
     expect(normalizeAddressInput("youtube")).toBe(
-      "https://lite.duckduckgo.com/lite/?q=youtube"
+      "https://www.google.com/search?q=youtube"
     );
     expect(normalizeAddressInput("example.com/path")).toBe("example.com/path");
     expect(normalizeAddressInput("https://example.com/path")).toBe(
@@ -195,6 +196,7 @@ describe("proxy UI helpers", () => {
 
   it("shows the Neuvillette shell only on the default search home", () => {
     expect(isRakkoSearchHomeUrl("")).toBe(true);
+    expect(isRakkoSearchHomeUrl(RAKKO_HOME_URL)).toBe(true);
     expect(isRakkoSearchHomeUrl(DEFAULT_PROXY_URL)).toBe(true);
     expect(isRakkoSearchHomeUrl("https://lite.duckduckgo.com/lite")).toBe(
       true
@@ -211,12 +213,12 @@ describe("proxy UI helpers", () => {
     expect(isRakkoSearchHomeUrl("https://example.com/")).toBe(false);
   });
 
-  it("canonicalizes DuckDuckGo navigation to the Lite search path", () => {
+  it("canonicalizes search queries to Google search by default", () => {
     expect(normalizeAddressInput("youtube")).toBe(
-      "https://lite.duckduckgo.com/lite/?q=youtube"
+      "https://www.google.com/search?q=youtube"
     );
     expect(canonicalizeDuckDuckGoUrl("https://duckduckgo.com/")).toBe(
-      DEFAULT_PROXY_URL
+      "https://lite.duckduckgo.com/lite/"
     );
     expect(
       canonicalizeDuckDuckGoUrl("https://duckduckgo.com/?q=youtube&ia=web")

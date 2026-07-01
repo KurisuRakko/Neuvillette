@@ -311,9 +311,7 @@ export async function buildApp(
               req: requestLogSerializer
             }
           }
-        : false,
-    // 不暴露服务端身份，减少指纹特征
-    server: false
+        : false
   });
   const requireUser = buildRequireUser(config);
 
@@ -404,15 +402,20 @@ export async function buildApp(
   });
 
   app.setErrorHandler((error, request, reply) => {
-    const typedError = error as { statusCode?: number; message?: string };
-    const statusCode = typedError.statusCode || 500;
+    // BareError 使用 status 属性而非 statusCode；兼容两种命名
+    const typedError = error as {
+      statusCode?: number;
+      status?: number;
+      message?: string;
+      body?: { code?: string; id?: string; message?: string };
+    };
+    const statusCode = typedError.statusCode ?? typedError.status ?? 500;
+    const errorMessage =
+      typedError.body?.message || typedError.message || "Request failed";
     request.log.error({ err: error }, "request failed");
     reply.status(statusCode).send({
       error: statusCode >= 500 ? "internal_error" : "request_error",
-      message:
-        statusCode >= 500
-          ? "Unexpected server error"
-          : typedError.message || "Request failed"
+      message: errorMessage,
     });
   });
 

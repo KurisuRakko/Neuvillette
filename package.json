@@ -13,11 +13,6 @@
     "start": "pnpm --filter @neuvillette/server start",
     "smoke:compat": "pnpm build && playwright test --config playwright.config.ts"
   },
-  "pnpm": {
-    "patchedDependencies": {
-      "@mercuryworkshop/scramjet-controller@0.0.13": "patches/@mercuryworkshop__scramjet-controller.patch"
-    }
-  },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
     "@playwright/test": "^1.61.0",

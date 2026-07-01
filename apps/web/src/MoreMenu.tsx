@@ -16,22 +16,15 @@ import { createPortal } from "react-dom";
 import {
   Bookmark,
   Clock,
+  Info,
   MoreHorizontal,
+  Printer,
   RefreshCw,
   Settings,
 } from "lucide-react";
 import { domainLabel } from "./domainLabel";
-import { readAdvancedCompatibilityPreference } from "./uiPreferences";
-
-/** 历史记录条目 */
-export type HistoryEntry = {
-  url: string;
-  title: string;
-  visitedAt: number;
-};
-
-const HISTORY_STORAGE_KEY = "neuvillette_history";
-const MAX_HISTORY_ENTRIES = 50;
+import { readHistory, type HistoryEntry } from "./history";
+import type { StatusDetailsSnapshot } from "./statusDetails";
 
 /** 与首页同步的收藏快捷入口 */
 export const BOOKMARK_SHORTCUTS: ReadonlyArray<{
@@ -59,59 +52,27 @@ export const BOOKMARK_SHORTCUTS: ReadonlyArray<{
     url: "https://archiveofourown.org/",
     iconSrc: "https://archiveofourown.org/favicon.ico",
   },
+  {
+    label: "Google",
+    url: "https://www.google.com/",
+    iconSrc: "https://www.google.com/favicon.ico",
+  },
+  {
+    label: "Google 学术",
+    url: "https://scholar.google.com/",
+    iconSrc: "https://scholar.google.com/favicon.ico",
+  },
+  {
+    label: "Wikipedia",
+    url: "https://www.wikipedia.org/",
+    iconSrc: "https://www.wikipedia.org/favicon.ico",
+  },
+  {
+    label: "rakko.cn",
+    url: "https://rakko.cn/",
+    iconSrc: "https://rakko.cn/favicon.ico",
+  },
 ];
-
-// ─── History helpers ─────────────────────────────────────────────────
-
-function safeLocalStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function readHistory(): HistoryEntry[] {
-  const storage = safeLocalStorage();
-  if (!storage) return [];
-  try {
-    const raw = storage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (e: unknown) =>
-        e &&
-        typeof e === "object" &&
-        typeof (e as HistoryEntry).url === "string" &&
-        typeof (e as HistoryEntry).visitedAt === "number"
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function writeHistoryEntry(url: string, title?: string): void {
-  const prefs = readAdvancedCompatibilityPreference();
-  if (!prefs.saveHistory) return;
-  const storage = safeLocalStorage();
-  if (!storage) return;
-  const history = readHistory();
-  // 移除同 URL 的旧条目（去重）
-  const filtered = history.filter((e) => e.url !== url);
-  filtered.unshift({
-    url,
-    title: title || domainLabel(url),
-    visitedAt: Date.now(),
-  });
-  // 限制条目数量
-  const trimmed = filtered.slice(0, MAX_HISTORY_ENTRIES);
-  try {
-    storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
-  } catch {
-    // localStorage 满了或被禁用，静默丢弃。
-  }
-}
 
 // ─── Component ────────────────────────────────────────────────────────
 
@@ -119,18 +80,22 @@ const EXIT_DURATION_MS = 180;
 
 export function MoreMenu({
   disabled,
+  statusDetails,
   onReload,
   onNavigate,
   onOpenSettings,
+  onPrint,
 }: {
   disabled: boolean;
+  statusDetails: StatusDetailsSnapshot;
   onReload: () => void;
   onNavigate: (url: string) => void;
   onOpenSettings: () => void;
+  onPrint?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [tab, setTab] = useState<"menu" | "history" | "bookmarks">("menu");
+  const [tab, setTab] = useState<"menu" | "history" | "bookmarks" | "details">("menu");
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const closingTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -269,6 +234,25 @@ export function MoreMenu({
               <button
                 className="more-menu-item"
                 role="menuitem"
+                onClick={() => setTab("details")}
+              >
+                <Info size={16} aria-hidden="true" />
+                <span>详细信息</span>
+              </button>
+              <button
+                className="more-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onPrint?.();
+                  close();
+                }}
+              >
+                <Printer size={16} aria-hidden="true" />
+                <span>打印…</span>
+              </button>
+              <button
+                className="more-menu-item"
+                role="menuitem"
                 onClick={() => {
                   onReload();
                   close();
@@ -363,6 +347,42 @@ export function MoreMenu({
                     />
                     <span>{bm.label}</span>
                   </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === "details" && (
+            <>
+              <div className="more-menu-header">
+                <button
+                  className="more-menu-back"
+                  aria-label="返回更多菜单"
+                  onClick={() => setTab("menu")}
+                >
+                  ← 返回
+                </button>
+                <span>详细信息</span>
+              </div>
+              <div className="more-menu-scroll details-scroll">
+                <p className="details-generated">
+                  快照时间 {new Date(statusDetails.generatedAt).toLocaleTimeString()}
+                </p>
+                {statusDetails.sections.map((section) => (
+                  <section className="details-section" key={section.title}>
+                    <h3>{section.title}</h3>
+                    <dl className="details-grid">
+                      {section.rows.map((item) => (
+                        <div
+                          className={`details-row tone-${item.tone || "normal"}`}
+                          key={`${section.title}-${item.label}`}
+                        >
+                          <dt>{item.label}</dt>
+                          <dd>{item.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
                 ))}
               </div>
             </>

@@ -1,5 +1,5 @@
 .address-form {
-  grid-template-columns: minmax(128px, max-content) 40px minmax(0, 1fr) repeat(2, 40px);
+  grid-template-columns: minmax(128px, max-content) 40px 40px 40px minmax(0, 1fr) repeat(3, 40px);
 }
 
 .topbar-brand {
@@ -732,7 +732,7 @@
 
 @media (max-width: 720px) {
   .address-form {
-    grid-template-columns: 38px 38px minmax(0, 1fr) repeat(2, 38px);
+    grid-template-columns: 38px 38px minmax(0, 1fr) 38px 38px;
   }
 
   .topbar-brand {
@@ -786,7 +786,7 @@
 
 @media (max-width: 430px) {
   .address-form {
-    grid-template-columns: 36px 36px minmax(0, 1fr) repeat(2, 36px);
+    grid-template-columns: 36px 36px minmax(0, 1fr) 36px 36px;
   }
 
   .topbar-brand {

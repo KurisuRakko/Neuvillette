@@ -4,12 +4,15 @@ import {
   createTransportErrorResponse,
   sanitizeProxyResponseHeaders,
   withBrowserCompatibilityHeaders,
+  withYouTubeDefaultCookies,
   type TransportCompatibilityPreferences
 } from "../src/scramjetTransport";
 import type { CompatibilityIssue } from "../src/compatibility";
+import { DEBIAN_FIREFOX_ESR_USER_AGENT } from "../src/uiPreferences";
 
 const compatibilityFirstTransport: TransportCompatibilityPreferences = {
   originRefererRewrite: true,
+  userAgentMode: "browser",
   clientHints: true,
   secFetchHeaders: true,
   acceptLanguage: "browser",
@@ -19,6 +22,32 @@ const compatibilityFirstTransport: TransportCompatibilityPreferences = {
 };
 
 describe("Scramjet transport compatibility helpers", () => {
+  it("adds non-personal YouTube default cookies without overwriting existing cookies", () => {
+    const headers = withYouTubeDefaultCookies(
+      [["Cookie", "VISITOR_INFO1_LIVE=user; PREF=existing"]],
+      new URL("https://www.youtube.com/")
+    );
+
+    expect(headers).toContainEqual([
+      "Cookie",
+      expect.stringContaining("VISITOR_INFO1_LIVE=user")
+    ]);
+    const cookieHeader = headers.find(([key]) => key === "Cookie")?.[1] || "";
+    expect(cookieHeader).toContain("CONSENT=YES+");
+    expect(cookieHeader).toContain("SOCS=");
+    expect(cookieHeader).toContain("PREF=existing");
+    expect(cookieHeader).not.toContain("PREF=hl=en&gl=US");
+  });
+
+  it("does not add YouTube cookies to unrelated hosts", () => {
+    const headers = withYouTubeDefaultCookies(
+      [["Accept", "text/html"]],
+      new URL("https://example.com/")
+    );
+
+    expect(headers).toEqual([["Accept", "text/html"]]);
+  });
+
   it("adds browser-like request headers without overwriting existing values", () => {
     const headers = withBrowserCompatibilityHeaders(
       [
@@ -43,6 +72,10 @@ describe("Scramjet transport compatibility helpers", () => {
     expect(headers).toContainEqual(["Sec-CH-UA", "\"Existing\";v=\"1\""]);
     expect(headers).toContainEqual(["Sec-CH-UA-Mobile", "?0"]);
     expect(headers).toContainEqual(["Sec-CH-UA-Platform", "\"Unknown\""]);
+    expect(headers).toContainEqual([
+      "Sec-CH-Prefers-Reduced-Motion",
+      "\"reduce\""
+    ]);
     expect(headers).toContainEqual(["Sec-Fetch-Dest", "document"]);
     expect(headers).toContainEqual(["Sec-Fetch-Mode", "same-origin"]);
     expect(headers).toContainEqual(["Sec-Fetch-Site", "cross-site"]);
@@ -190,6 +223,22 @@ describe("Scramjet transport compatibility helpers", () => {
       expect(headers).toContainEqual(["Sec-Fetch-Mode", "no-cors"]);
       expect(headers).toContainEqual(["Priority", "u=4, i"]);
     }
+  });
+
+  it("treats YouTube SABR POST streams as CORS fetches instead of video elements", () => {
+    const headers = withBrowserCompatibilityHeaders(
+      [["Accept", "*/*"]],
+      { userAgent: "Test Browser", languages: ["en-US"] },
+      {
+        remote: new URL("https://rr1---sn-test.googlevideo.com/videoplayback?sabr=1&rqh=1"),
+        method: "POST",
+      },
+    );
+
+    expect(headers).toContainEqual(["Sec-Fetch-Dest", "empty"]);
+    expect(headers).toContainEqual(["Sec-Fetch-Mode", "cors"]);
+    expect(headers).toContainEqual(["Origin", "https://www.youtube.com"]);
+    expect(headers).toContainEqual(["Referer", "https://www.youtube.com/"]);
   });
 
   it("adds origin-level Referer only for subresources when missing", () => {
@@ -654,6 +703,31 @@ describe("Scramjet transport compatibility helpers", () => {
     );
   });
 
+  it("uses the Debian Firefox ESR UA preset without Chromium Client Hints", () => {
+    const headers = withBrowserCompatibilityHeaders(
+      [],
+      {
+        userAgent: "Mozilla/5.0 Chrome/132.0.0.0 Safari/537.36",
+        userAgentData: {
+          brands: [
+            { brand: "Chromium", version: "132" },
+            { brand: "Google Chrome", version: "132" }
+          ],
+          mobile: false,
+          platform: "macOS"
+        },
+        languages: ["en-US"]
+      },
+      { userAgentMode: "debian-firefox-132-esr" }
+    );
+
+    expect(headers).toContainEqual([
+      "User-Agent",
+      DEBIAN_FIREFOX_ESR_USER_AGENT
+    ]);
+    expect(headers.some(([key]) => key.startsWith("Sec-CH-UA"))).toBe(false);
+  });
+
   it("removes response policy headers that break proxy rewriting", () => {
     const headers = sanitizeProxyResponseHeaders([
       ["content-type", "text/html"],
@@ -688,7 +762,6 @@ describe("Scramjet transport compatibility helpers", () => {
 
     expect(headers).toEqual([
       ["content-type", "text/html"],
-      ["content-encoding", "br"],
       ["content-digest", "sha-256=:abc:"],
       ["content-md5", "deadbeef"],
       ["digest", "sha-256=abc"],
@@ -1034,7 +1107,7 @@ describe("Scramjet transport compatibility helpers", () => {
       undefined
     );
 
-    expect(calls).toBe(1);
+    expect(calls).toBe(4);
     expect(response).toMatchObject({
       status: 525,
       statusText: "SSL Handshake Failed",
@@ -1240,10 +1313,12 @@ describe("network retry and request hedging", () => {
 
   it("does not fire hedge when primary responds quickly", async () => {
     let callCount = 0;
+    let primarySignal: AbortSignal | undefined;
 
     class FastClient {
-      request() {
+      request(_remote: unknown, _method: unknown, _body: unknown, _headers: unknown, signal: AbortSignal | undefined) {
         callCount += 1;
+        primarySignal = signal;
         return Promise.resolve({
           status: 200,
           statusText: "OK",
@@ -1268,9 +1343,11 @@ describe("network retry and request hedging", () => {
       documentHeaders(),
       undefined,
     );
+    await new Promise((r) => setTimeout(r, 650));
 
-    // 首请求同步完成 → 对冲请求不会发出
+    // 首请求同步完成 → 对冲请求不会发出，也不能 abort 赢下来的 body signal。
     expect(callCount).toBe(1);
+    expect(primarySignal?.aborted).toBe(false);
     expect(response.status).toBe(200);
     expect(response.body).toContain("fast");
   });

@@ -120,6 +120,7 @@ export function domainLabel(url: string | undefined | null): string {
   }
 
   if (!hostname) return "Neuvillette";
+  if (hostname === "neuvillette.static.rakko.cn") return "Neuvillette";
 
   // IP 地址或 localhost 原样返回
   if (hostname === "localhost" || isIpAddress(hostname)) {

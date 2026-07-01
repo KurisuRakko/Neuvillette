@@ -19,6 +19,25 @@ const GENERIC_MEDIA_EXTENSIONS = [
 	"3g2", "3gp", "f4a", "f4v", "flv", "mka", "mkv",
 	"mp3", "aac", "flac", "oga", "ogg", "opus", "wav", "weba",
 	"m3u8", "mpd", "m4s", "ts", "vtt",
+	// 补充流媒体格式
+	"isml", "ism", "ismv", "isma", // IIS Smooth Streaming
+	"key", // HLS 加密密钥
+	"m3u", // HLS 旧格式
+	"m4a", "m4b", "m4p", "m4r", // MPEG-4 音频变体
+	"aac", "ac3", "eac3", // 音频编码
+	"ssdn", // Smooth Streaming
+	"dash", // DASH 目录路径
+	"chk", // 分段校验
+	"media", // 通用媒体分段
+	"pcm", "wma", "wmv", // Windows Media
+	"ape", // Monkey's Audio
+	"dts", // DTS 音频
+	"ra", "ram", // RealAudio
+	"rm", "rmvb", // RealMedia
+	"divx", "xvid", // 旧视频格式
+	"asf", // Advanced Systems Format
+	"swf", "flv", // Flash 视频（遗留）
+	"weba", "webm", // Web Media
 ];
 
 /** 路径关键词（匹配 DASH/HLS/视频分段等模式） */
@@ -30,6 +49,20 @@ const MEDIA_PATH_KEYWORDS = [
 	"fragment",
 	"init-",
 	"range/",
+	"media-", // 通用媒体流
+	".m3u8", // HLS 播放列表（路径关键词）
+	".mpd", // DASH manifest
+	"chunk", // 分段流
+	"seq-", // 序列化分段
+	"stream", // 流媒体路径
+	"live", // 直播流
+	"bytestream", // 字节流
+	"transcoded", // 转码输出
+	".ts", // MPEG-TS 分段（路径匹配）
+	"cmaf", // Common Media Application Format
+	"playready", // DRM
+	"widevine", // DRM
+	"clearkey", // DRM
 ];
 
 /** manifest 只有出现在流媒体上下文时才按媒体处理，避免误伤 PWA/site manifest。 */

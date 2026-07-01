@@ -234,7 +234,7 @@
 
 .settings-select-row select {
   flex: 0 0 auto;
-  max-width: 142px;
+  max-width: 190px;
   height: 34px;
   padding: 0 30px 0 10px;
   border: 1px solid var(--color-border);

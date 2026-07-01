@@ -17,7 +17,11 @@ import type { RawHeaders } from "@mercuryworkshop/proxy-transports";
 import { isMediaResourceUrl } from "./mediaResource";
 import { matchSiteProfile } from "./siteProfiles";
 import type { SiteHeaderProfile } from "./siteProfileTypes";
-import type { AcceptLanguageMode } from "./uiPreferences";
+import {
+  customUserAgentForMode,
+  type AcceptLanguageMode,
+  type UserAgentMode,
+} from "./uiPreferences";
 
 type BareHeaderRecord = Record<string, string | string[]>;
 type BrowserUaBrand = {
@@ -44,13 +48,14 @@ export type BrowserCompatibilityHeaderOptions = {
   clientHints?: boolean;
   secFetchHeaders?: boolean;
   acceptLanguage?: AcceptLanguageMode;
+  userAgentMode?: UserAgentMode;
   mediaRangeHeaders?: boolean;
   /** 站点级请求头配置文件 */
   headerProfile?: SiteHeaderProfile | null;
 };
 
 const fallbackUserAgent =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 /**
  * 响应头分类处理策略：
@@ -59,8 +64,8 @@ const fallbackUserAgent =
  *   CSP 系列、X-Frame-Options — 否则代理页面无法运行。
  *
  * 【必须剥离】传输层头（经过代理后语义不再适用）：
- *   Connection, Content-Length, Keep-Alive, TE, Trailer, Transfer-Encoding,
- *   Upgrade, Proxy-Authenticate, Proxy-Authorization。
+ *   Connection, Content-Encoding, Content-Length, Keep-Alive, TE, Trailer,
+ *   Transfer-Encoding, Upgrade, Proxy-Authenticate, Proxy-Authorization。
  *
  * 【必须剥离】全源策略头（多站点共享代理源，一个站点的策略会污染所有站点）：
  *   COEP, COOP, CORP, Clear-Site-Data, Strict-Transport-Security,
@@ -80,9 +85,12 @@ const proxyBlockedResponseHeaders = new Set([
   "x-content-security-policy",
   "x-webkit-csp",
   "x-frame-options",
+  "allow-csp-from", // 替代 X-Frame-Options 的机制，代理场景下不适用
 
   // -- 传输层（经过代理后无意义）--
   "connection",
+  // Bare 客户端读取的 body 已经过浏览器 fetch 解码，最终响应不可再声明上游编码。
+  "content-encoding",
   "content-length",
   "keep-alive",
   "te",
@@ -117,6 +125,12 @@ const proxyBlockedResponseHeaders = new Set([
   "x-download-options",
   "x-permitted-cross-domain-policies",
   "x-dns-prefetch-control",
+
+  // -- 旧版安全头（代理环境中语义不再适用，可能错误拦截资源）--
+  "x-xss-protection",
+  "x-robots-tag",
+  "critical-ch", // 导致浏览器重试请求以获取关键 Client Hints，代理中可能死循环
+  "accept-ch", // 服务端请求的 Client Hints，代理层已统一发送
 
   // -- CORS 响应头（目标源设置的 CORS 策略对代理源无意义）--
   "access-control-allow-origin",
@@ -271,6 +285,21 @@ function currentAppOrigin(): string | null {
   return globalThis.location?.origin || null;
 }
 
+function browserHeaderSourceForMode(
+  source: BrowserHeaderSource,
+  mode: UserAgentMode | undefined
+): BrowserHeaderSource {
+  const customUserAgent = customUserAgentForMode(mode || "browser");
+  if (!customUserAgent) return source;
+
+  return {
+    ...source,
+    userAgent: customUserAgent,
+    // Firefox 预设不应继续暴露 Chromium 的 Sec-CH-UA 数据。
+    userAgentData: undefined,
+  };
+}
+
 // ============ Accept-Language / Client Hints ============
 
 function formatAcceptLanguage(source: BrowserHeaderSource): string {
@@ -386,6 +415,16 @@ function inferRequestDestination(headers: RawHeaders, remote?: URL): string {
   return "";
 }
 
+function isYouTubeSabrFetch(remote: URL | undefined, method: string | undefined): boolean {
+  if (!remote) return false;
+  const normalizedMethod = (method || "GET").toUpperCase();
+  if (normalizedMethod === "GET" || normalizedMethod === "HEAD") return false;
+  const hostname = remote.hostname.toLowerCase();
+  return hostname.endsWith(".googlevideo.com") &&
+    remote.pathname.toLowerCase().includes("videoplayback") &&
+    (remote.searchParams.get("sabr") === "1" || remote.searchParams.get("rqh") === "1");
+}
+
 function defaultAcceptForDestination(destination: string): string {
   switch (destination) {
     case "document":
@@ -460,6 +499,10 @@ export function withBrowserCompatibilityHeaders(
   source: BrowserHeaderSource = currentBrowserHeaderSource(),
   options: BrowserCompatibilityHeaderOptions = {}
 ): RawHeaders {
+  const headerSource = browserHeaderSourceForMode(
+    source,
+    options.userAgentMode
+  );
   const mediaRangeHeaders = options.mediaRangeHeaders ?? true;
   const hasRangeHeader = hasHeader(headers, "range");
   const nextHeaders = headers.filter(([key]) => {
@@ -473,18 +516,21 @@ export function withBrowserCompatibilityHeaders(
     return true;
   });
 
-  const destination = inferRequestDestination(nextHeaders, options.remote);
+  const youtubeSabrFetch = isYouTubeSabrFetch(options.remote, options.method);
+  const destination = youtubeSabrFetch
+    ? "empty"
+    : inferRequestDestination(nextHeaders, options.remote);
   const documentLike = destination === "document";
   const appOrigin = options.appOrigin || currentAppOrigin();
 
   if (!hasHeader(nextHeaders, "user-agent")) {
-    nextHeaders.push(["User-Agent", source.userAgent || fallbackUserAgent]);
+    nextHeaders.push(["User-Agent", headerSource.userAgent || fallbackUserAgent]);
   }
   if (!hasHeader(nextHeaders, "accept")) {
     nextHeaders.push(["Accept", defaultAcceptForDestination(destination)]);
   }
   const acceptLanguageMode = options.acceptLanguage ?? "browser";
-  const acceptLanguage = acceptLanguageForMode(acceptLanguageMode, source);
+  const acceptLanguage = acceptLanguageForMode(acceptLanguageMode, headerSource);
   if (acceptLanguage && !hasHeader(nextHeaders, "accept-language")) {
     nextHeaders.push(["Accept-Language", acceptLanguage]);
   }
@@ -493,42 +539,114 @@ export function withBrowserCompatibilityHeaders(
   }
 
   // Client Hints
-  const secChUa = formatSecChUa(source);
+  const secChUa = formatSecChUa(headerSource);
   if (options.clientHints ?? true) {
     if (secChUa && !hasHeader(nextHeaders, "sec-ch-ua")) {
       nextHeaders.push(["Sec-CH-UA", secChUa]);
     }
     if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-mobile")) {
       // userAgentData 不可用时（非 Chrome 浏览器），从 UA 字符串嗅探移动端标识
-      const isMobile = source.userAgentData?.mobile
-        ?? /Mobi|Android|iPhone|iPad|iPod/i.test(source.userAgent || "");
+      const isMobile = headerSource.userAgentData?.mobile
+        ?? /Mobi|Android|iPhone|iPad|iPod/i.test(headerSource.userAgent || "");
       nextHeaders.push(["Sec-CH-UA-Mobile", isMobile ? "?1" : "?0"]);
     }
     if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-platform")) {
       nextHeaders.push(["Sec-CH-UA-Platform", `"${escapeClientHintValue(
-        source.userAgentData?.platform || inferClientHintPlatform(source.userAgent || fallbackUserAgent))}"`]);
+        headerSource.userAgentData?.platform || inferClientHintPlatform(headerSource.userAgent || fallbackUserAgent))}"`]);
     }
     if (secChUa && !hasHeader(nextHeaders, "sec-ch-ua-arch")) {
-      const ua = (source.userAgent || fallbackUserAgent).toLowerCase();
+      const ua = (headerSource.userAgent || fallbackUserAgent).toLowerCase();
       nextHeaders.push(["Sec-CH-UA-Arch", `"${/arm|aarch64|android/i.test(ua) ? "arm" : "x86"}"`]);
     }
     if (secChUa && !hasHeader(nextHeaders, "sec-ch-ua-bitness")) {
       nextHeaders.push(["Sec-CH-UA-Bitness", "\"64\""]);
     }
+    // === 补充 Client Hints（完整 Chrome 兼容） ===
+
+    // Sec-CH-UA-Full-Version-List — 新版格式，提供完整的版本号而非 major-only
+    if (secChUa && !hasHeader(nextHeaders, "sec-ch-ua-full-version-list")) {
+      const fullVersion = headerSource.userAgent?.match(/\b(?:Chrome|Chromium|Edg)\/(\d+\.\d+\.\d+\.\d+)/)?.[1] || "134.0.6998.0";
+      const escapedFull = escapeClientHintValue(fullVersion);
+      nextHeaders.push(["Sec-CH-UA-Full-Version-List", `"Chromium";v="${escapedFull}", "Google Chrome";v="${escapedFull}", "Not-A.Brand";v="99.0.0.0"`]);
+    }
+
+    // Sec-CH-UA-Platform-Version — 提供操作系统版本
+    if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-platform-version")) {
+      const ua = (headerSource.userAgent || fallbackUserAgent).toLowerCase();
+      let platformVersion = '"10.0.0"'; // Windows 默认
+      if (/mac os x|macintosh/i.test(ua)) platformVersion = '"10.15.7"';
+      else if (/linux/i.test(ua) && !/android/i.test(ua)) platformVersion = '"6.1.0"';
+      else if (/android/i.test(ua)) {
+        const androidVer = ua.match(/android (\d+)/)?.[1] || "13";
+        platformVersion = `"${androidVer}.0.0"`;
+      } else if (/iphone|ipad|ipod/i.test(ua)) platformVersion = '"16.0.0"';
+      nextHeaders.push(["Sec-CH-UA-Platform-Version", platformVersion]);
+    }
+
+    // Sec-CH-UA-Model — 非移动设备时为空
+    if ((secChUa || hasHeader(nextHeaders, "sec-ch-ua")) && !hasHeader(nextHeaders, "sec-ch-ua-model")) {
+      const isMobile = headerSource.userAgentData?.mobile
+        ?? /Mobi|Android|iPhone|iPad|iPod/i.test(headerSource.userAgent || "");
+      nextHeaders.push(["Sec-CH-UA-Model", isMobile ? '""' : '""']);
+    }
+
+    // Sec-CH-UA-WoW64 — Windows on Windows64 标识（x86 仿真）
+    if (secChUa && !hasHeader(nextHeaders, "sec-ch-ua-wow64")) {
+      nextHeaders.push(["Sec-CH-UA-WoW64", "?0"]);
+    }
+
+    // Device-Memory — 与 navigator.deviceMemory 一致
+    if (secChUa && !hasHeader(nextHeaders, "device-memory")) {
+      nextHeaders.push(["Device-Memory", "8"]);
+    }
+
+    // Sec-CH-Prefers-Color-Scheme — 随系统主题
+    if (secChUa && !hasHeader(nextHeaders, "sec-ch-prefers-color-scheme")) {
+      const prefersDark = typeof globalThis.matchMedia === "function"
+        && globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
+      nextHeaders.push(["Sec-CH-Prefers-Color-Scheme", prefersDark ? '"dark"' : '"light"']);
+    }
+
+    // Sec-CH-Prefers-Reduced-Motion
+    if (
+      (secChUa || hasHeader(nextHeaders, "sec-ch-ua")) &&
+      !hasHeader(nextHeaders, "sec-ch-prefers-reduced-motion")
+    ) {
+      nextHeaders.push(["Sec-CH-Prefers-Reduced-Motion", '"reduce"']);
+    }
+
+    // Sec-CH-Viewport-Height — 以 CSS 像素为单位
+    if (secChUa && !hasHeader(nextHeaders, "sec-ch-viewport-height")) {
+      const vh = typeof globalThis.innerHeight === "number" ? String(globalThis.innerHeight) : "720";
+      nextHeaders.push(["Sec-CH-Viewport-Height", vh]);
+    }
+
+    // Save-Data — 通常为关闭
+    if (secChUa && !hasHeader(nextHeaders, "save-data")) {
+      nextHeaders.push(["Save-Data", "off"]);
+    }
   }
 
   // Referer
-  const referer = originReferer(options.remote);
+  const referer = youtubeSabrFetch
+    ? "https://www.youtube.com/"
+    : originReferer(options.remote);
   if (options.originRefererRewrite ?? true) {
     if (referer && shouldRewriteAppOriginHeader(nextHeaders, "referer", appOrigin)) {
       replaceRawHeader(nextHeaders, "referer", referer);
     }
-    if (referer && refererSubresourceDestinations.has(destination) && !hasHeader(nextHeaders, "referer")) {
+    if (
+      referer &&
+      (refererSubresourceDestinations.has(destination) || youtubeSabrFetch) &&
+      !hasHeader(nextHeaders, "referer")
+    ) {
       nextHeaders.push(["Referer", referer]);
     }
 
     // Origin
-    const origin = targetOrigin(options.remote);
+    const origin = youtubeSabrFetch
+      ? "https://www.youtube.com"
+      : targetOrigin(options.remote);
     if (origin && shouldRewriteAppOriginHeader(nextHeaders, "origin", appOrigin)) {
       replaceRawHeader(nextHeaders, "origin", origin);
     }
@@ -575,7 +693,7 @@ export function withBrowserCompatibilityHeaders(
 
     // 站点特定的 Accept-Language
     if (profile.acceptLanguage) {
-      const newAL = acceptLanguageForMode(profile.acceptLanguage, source);
+      const newAL = acceptLanguageForMode(profile.acceptLanguage, headerSource);
       if (newAL) {
         // 替换现有的 Accept-Language
         let found = false;

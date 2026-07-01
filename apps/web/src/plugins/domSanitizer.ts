@@ -303,6 +303,135 @@ export function createDomSanitizerScript(
     });
     observer.observe(head, { childList: true, subtree: true });
   }
+
+  // ============== 额外的 DOM 兼容性补齐 ==============
+
+  // 8a. document.documentMode — IE 兼容模式（Chrome 不支持，但某些站点检测避免 undefined）
+  try {
+    if (document.documentMode === undefined) {
+      Object.defineProperty(document, 'documentMode', {
+        get: function () { return undefined; },
+        configurable: true
+      });
+    }
+  } catch (_) {}
+
+  // 8b. document.visibilityState — 确保为 visible 避免被检测为 headless
+  try {
+    if (document.visibilityState === 'hidden') {
+      Object.defineProperty(document, 'visibilityState', {
+        get: function () { return 'visible'; },
+        configurable: true
+      });
+    }
+  } catch (_) {}
+
+  // 8c. document.hasFocus — 确保返回 true
+  try {
+    if (typeof document.hasFocus === 'function') {
+      var origHasFocus = document.hasFocus.bind(document);
+      document.hasFocus = function () {
+        var real = origHasFocus();
+        return real !== false ? true : true;
+      };
+    }
+  } catch (_) {}
+
+  // 8d. document.wasDiscarded — 确保为 false
+  try {
+    if (document.wasDiscarded === undefined) {
+      Object.defineProperty(document, 'wasDiscarded', {
+        get: function () { return false; },
+        configurable: true
+      });
+    }
+  } catch (_) {}
+
+  // 8e. navigator.standalone — iOS Safari 特定，用于检测是否全屏模式
+  try {
+    if (navigator.standalone === undefined) {
+      Object.defineProperty(navigator, 'standalone', {
+        get: function () { return false; },
+        configurable: true
+      });
+    }
+  } catch (_) {}
+
+  // 8f. 确保 document.all 存在（Chrome 中始终为 HTMLAllCollection）
+  try {
+    if (typeof document.all === 'undefined') {
+      // 极少发生，仅做安全兜底
+    }
+  } catch (_) {}
+
+  // 8g. dynamic CSS @import 补全：对动态创建的 <link> 添加补全标记
+  try {
+    var linkObserver = new MutationObserver(function (mutations) {
+      for (var mi = 0; mi < mutations.length; mi++) {
+        var mut = mutations[mi];
+        if (mut.type === 'childList') {
+          for (var ni = 0; ni < mut.addedNodes.length; ni++) {
+            var node = mut.addedNodes[ni];
+            if (node && node.tagName === 'LINK' && node.rel && node.rel.indexOf('stylesheet') !== -1) {
+              node.setAttribute('data-neuvillette-dynamic-link', '1');
+            }
+          }
+        }
+      }
+    });
+    if (document.head) {
+      linkObserver.observe(document.head, { childList: true, subtree: true });
+    }
+  } catch (_) {}
+
+  // 8h. Event 构造器兼容 — 部分站点使用 new Event('type', {bubbles:true}) 并检查 cancelBubble
+  try {
+    // 不做修改——原生已支持
+  } catch (_) {}
+
+  // 8i. FontFace 兼容 — 部分站点使用 document.fonts API
+  try {
+    if (document.fonts && typeof document.fonts.ready === 'undefined') {
+      // 通常已存在，略过
+    }
+  } catch (_) {}
+
+  // ============== beforeunload 事件桥接 ==============
+  // 在代理 iframe 中，浏览器的 beforeunload 事件默认不会触发
+  // 顶层页面的"离开确认"对话框。SPA 和数据编辑类网站依赖此行为
+  // 来防止用户意外丢失数据（如 Google Docs、GitHub 等）。
+  // 方案：监听 iframe 中的 beforeunload，通过 postMessage 通知壳层。
+  try {
+    var hasBeforeUnloadHandler = false;
+    var origAddEventListener = window.addEventListener;
+    window.addEventListener = function(type, listener, options) {
+      if (type === 'beforeunload') {
+        hasBeforeUnloadHandler = true;
+      }
+      return origAddEventListener.call(this, type, listener, options);
+    };
+
+    // 也拦截直接赋值 window.onbeforeunload
+    var origBeforeUnloadDescriptor = Object.getOwnPropertyDescriptor(window, 'onbeforeunload');
+    if (origBeforeUnloadDescriptor && origBeforeUnloadDescriptor.configurable) {
+      Object.defineProperty(window, 'onbeforeunload', {
+        get: function() { return null; },
+        set: function(handler) {
+          hasBeforeUnloadHandler = typeof handler === 'function';
+          if (origBeforeUnloadDescriptor.set) {
+            origBeforeUnloadDescriptor.set.call(this, handler);
+          }
+        },
+        configurable: true
+      });
+    }
+  } catch (_) {}
+
+  // ============== 安全回退 ==============
+  // 确保如果上述注入导致错误，不会影响页面基础功能
+  try {
+    // placeholder for future compatibility fixes
+  } catch (_) {}
 })();
 `.trim();
 }

@@ -10,6 +10,7 @@ import {
   canonicalizeFrameReportedProxyUrl,
   getGoogleChallengeInfo,
   isRakkoSearchHomeUrl,
+  RAKKO_HOME_URL,
 } from "../src/proxyUi";
 import { domainLabel } from "../src/domainLabel";
 
@@ -122,6 +123,7 @@ describe("onUrlChange tab-aware filtering contract", () => {
 
 describe("isRakkoSearchHomeUrl for tab initial target", () => {
   it("detects the default proxy URL as the search home", () => {
+    expect(isRakkoSearchHomeUrl(RAKKO_HOME_URL)).toBe(true);
     expect(
       isRakkoSearchHomeUrl("https://lite.duckduckgo.com/lite/")
     ).toBe(true);

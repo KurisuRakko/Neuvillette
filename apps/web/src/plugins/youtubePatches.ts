@@ -11,6 +11,19 @@ function youTubePatchScript(): string {
 
   var reportedErrors = {};
 
+  function seedDefaultCookies() {
+    var defaults = [
+      'CONSENT=YES+; path=/; max-age=31536000; SameSite=Lax',
+      'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg; path=/; max-age=31536000; SameSite=Lax',
+      'PREF=hl=en&gl=US&f6=40000000; path=/; max-age=31536000; SameSite=Lax'
+    ];
+    for (var i = 0; i < defaults.length; i++) {
+      try {
+        document.cookie = defaults[i];
+      } catch (_) {}
+    }
+  }
+
   function reportIssue(kind, message) {
     // 避免重复上报同一个错误类型。
     var key = kind + ':' + message;
@@ -160,12 +173,12 @@ function youTubePatchScript(): string {
     } catch (_) {}
   }
 
-  function isVp9VideoType(value) {
+  function isFragileYouTubeVideoType(value) {
     if (typeof value !== 'string') return false;
     var type = value.toLowerCase();
     if (type.indexOf('video/') !== 0) return false;
 
-    return /(^|[^a-z0-9])(?:vp9|vp09)([^a-z0-9]|$)/i.test(type);
+    return /(^|[^a-z0-9])(?:av1|av01|vp8|vp9|vp09|hevc|h265|hvc1|hev1)([^a-z0-9]|$)/i.test(type);
   }
 
   function installVp9CodecGuard() {
@@ -178,9 +191,9 @@ function youTubePatchScript(): string {
 
       var originalIsTypeSupported = MediaSourceCtor.isTypeSupported;
       function safeIsTypeSupported(type) {
-        // YouTube/Scramjet 下 VP9 分片更容易触发播放器卡死。
-        // 这里只对 YouTube 的 VP9 视频能力探测返回不支持，推动播放器回退到 H.264/AVC。
-        if (isVp9VideoType(type)) return false;
+        // YouTube/Scramjet 下 AV1/VPx/HEVC 分片更容易触发 SABR 或解码卡死。
+        // 这里只对 YouTube 的高阶视频能力探测返回不支持，推动播放器回退到 H.264/AVC。
+        if (isFragileYouTubeVideoType(type)) return false;
         return originalIsTypeSupported.apply(this, arguments);
       }
 
@@ -201,8 +214,8 @@ function youTubePatchScript(): string {
 
     var originalCanPlayType = mediaProto.canPlayType;
     function safeCanPlayType(type) {
-      // 与 MediaSource guard 保持一致：只禁用 VP9 视频探测，音频和 H.264 继续走原生逻辑。
-      if (isVp9VideoType(type)) return '';
+      // 与 MediaSource guard 保持一致：只禁用代理中脆弱的视频编码，音频和 H.264 继续走原生逻辑。
+      if (isFragileYouTubeVideoType(type)) return '';
       try {
         return originalCanPlayType.apply(this, arguments);
       } catch (error) {
@@ -223,6 +236,154 @@ function youTubePatchScript(): string {
       });
       mediaProto.canPlayType = safeCanPlayType;
     } catch (_) {}
+  }
+
+  function mediaCapabilitiesResult(supported) {
+    return {
+      supported: supported,
+      smooth: supported,
+      powerEfficient: supported,
+      keySystemAccess: null
+    };
+  }
+
+  function installMediaCapabilitiesCodecGuard() {
+    var mediaCapabilities = window.navigator && window.navigator.mediaCapabilities;
+    if (!mediaCapabilities || typeof mediaCapabilities.decodingInfo !== 'function') return;
+    if (mediaCapabilities.decodingInfo.__neuvilletteYouTubeCodecGuard) return;
+
+    var originalDecodingInfo = mediaCapabilities.decodingInfo.bind(mediaCapabilities);
+    function safeDecodingInfo(config) {
+      var contentType = config && config.video && config.video.contentType;
+      if (isFragileYouTubeVideoType(contentType)) {
+        return Promise.resolve(mediaCapabilitiesResult(false));
+      }
+      return originalDecodingInfo(config);
+    }
+
+    try {
+      Object.defineProperty(safeDecodingInfo, '__neuvilletteYouTubeCodecGuard', {
+        value: true
+      });
+      mediaCapabilities.decodingInfo = safeDecodingInfo;
+    } catch (_) {}
+  }
+
+  function installFunctionToStringGuard() {
+    var functionCtor = window.Function;
+    if (!functionCtor || !functionCtor.prototype) return;
+    var currentToString = functionCtor.prototype.toString;
+    if (currentToString && currentToString.__neuvilletteYouTubeSafeToString) return;
+
+    var objectToString = Object.prototype.toString;
+
+    function fallbackFunctionSource(value) {
+      var name = '';
+      try {
+        name = value && value.name ? ' ' + value.name : '';
+      } catch (_) {}
+      return 'function' + name + '() { [native code] }';
+    }
+
+    function shouldUseFallbackFunctionSource(source) {
+      return !source || /^\\s*function\\s+proxy\\b/.test(source);
+    }
+
+    function safeFunctionToString() {
+      if (typeof this !== 'function') {
+        try {
+          return objectToString.call(this);
+        } catch (_) {
+          return '[object Object]';
+        }
+      }
+
+      try {
+        var source = currentToString.call(this);
+        if (!shouldUseFallbackFunctionSource(source)) {
+          return source;
+        }
+      } catch (_) {}
+
+      return fallbackFunctionSource(this);
+    }
+
+    try {
+      Object.defineProperty(safeFunctionToString, '__neuvilletteYouTubeSafeToString', {
+        value: true
+      });
+      Object.defineProperty(functionCtor.prototype, 'toString', {
+        value: safeFunctionToString,
+        configurable: true,
+        writable: true
+      });
+    } catch (_) {}
+  }
+
+  function sanitizeYouTubePlayerResponse(value) {
+    if (!value || typeof value !== 'object') return value;
+    var streamingData = value.streamingData;
+    if (streamingData && typeof streamingData === 'object' && streamingData.serverAbrStreamingUrl) {
+      // SABR 使用二进制 POST 流协议，经过代理时 googlevideo 很容易返回 403。
+      // 保留 formats/adaptiveFormats，让播放器回退到普通签名媒体 URL。
+      try {
+        delete streamingData.serverAbrStreamingUrl;
+      } catch (_) {
+        streamingData.serverAbrStreamingUrl = undefined;
+      }
+    }
+    return value;
+  }
+
+  function installPlayerResponseGuard() {
+    if (window.__neuvilletteYouTubePlayerResponseGuardInstalled) return;
+    window.__neuvilletteYouTubePlayerResponseGuardInstalled = true;
+
+    try {
+      var initialValue = window.ytInitialPlayerResponse;
+      Object.defineProperty(window, 'ytInitialPlayerResponse', {
+        configurable: true,
+        get: function () {
+          return initialValue;
+        },
+        set: function (value) {
+          initialValue = sanitizeYouTubePlayerResponse(value);
+        }
+      });
+      if (initialValue) initialValue = sanitizeYouTubePlayerResponse(initialValue);
+    } catch (_) {
+      try {
+        window.ytInitialPlayerResponse = sanitizeYouTubePlayerResponse(window.ytInitialPlayerResponse);
+      } catch (_) {}
+    }
+
+    var jsonApi = window.JSON;
+    if (jsonApi && typeof jsonApi.parse === 'function' && !jsonApi.parse.__neuvilletteYouTubePlayerResponseGuard) {
+      var originalParse = jsonApi.parse;
+      function safeJsonParse() {
+        return sanitizeYouTubePlayerResponse(originalParse.apply(this, arguments));
+      }
+      try {
+        Object.defineProperty(safeJsonParse, '__neuvilletteYouTubePlayerResponseGuard', {
+          value: true
+        });
+        jsonApi.parse = safeJsonParse;
+      } catch (_) {}
+    }
+
+    var responseProto = window.Response && window.Response.prototype;
+    if (responseProto && typeof responseProto.json === 'function' && !responseProto.json.__neuvilletteYouTubePlayerResponseGuard) {
+      var originalResponseJson = responseProto.json;
+      function safeResponseJson() {
+        return originalResponseJson.apply(this, arguments).then(sanitizeYouTubePlayerResponse);
+      }
+      try {
+        Object.defineProperty(safeResponseJson, '__neuvilletteYouTubePlayerResponseGuard', {
+          value: true
+        });
+        responseProto.json = safeResponseJson;
+      } catch (_) {}
+    }
   }
 
   function installPerformanceMarkGuard() {
@@ -349,8 +510,12 @@ function youTubePatchScript(): string {
   }
 
   installPerformanceMarkGuard();
+  seedDefaultCookies();
   installStorageApiGuard();
   installVp9CodecGuard();
+  installMediaCapabilitiesCodecGuard();
+  installFunctionToStringGuard();
+  installPlayerResponseGuard();
   installMobileFullscreenFix();
   installYouTubeCaughtErrorNoiseFilter();
   setTimeout(installYouTubeCaughtErrorNoiseFilter, 0);
