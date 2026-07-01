@@ -373,6 +373,20 @@ describe("sitePatches", () => {
       expect(rules[0].script).toContain("PREF=hl=en&gl=US");
     });
 
+    it("rule script only soft-fails Storage receiver Illegal invocation errors", () => {
+      const script = rules[0].script;
+      const guardStart = script.indexOf("function installStorageApiGuard()");
+      const guardEnd = script.indexOf("function isFragileYouTubeVideoType");
+
+      expect(guardStart).toBeGreaterThanOrEqual(0);
+      expect(guardEnd).toBeGreaterThan(guardStart);
+
+      const storageGuard = script.slice(guardStart, guardEnd);
+      expect(storageGuard).toContain("/Illegal invocation/i.test");
+      expect(storageGuard.match(/return null;/g)?.length).toBeGreaterThanOrEqual(2);
+      expect(storageGuard.match(/throw error;/g)?.length).toBe(2);
+    });
+
     function executeYouTubePatch(windowStub: Record<string, unknown>): void {
       let cookieJar = "";
       const documentStub = {

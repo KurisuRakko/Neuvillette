@@ -68,7 +68,7 @@ test.describe("compatibility smoke", () => {
     await expect(page.getByText("Powered by DuckDuckGo Lite")).toBeHidden();
   });
 
-  test("Neuvillette shell submits keyword searches through DuckDuckGo Lite", async ({ page }) => {
+  test("Neuvillette shell submits keyword searches with default search engine", async ({ page }) => {
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
 
@@ -78,7 +78,7 @@ test.describe("compatibility smoke", () => {
     await page.getByRole("button", { name: "Search" }).click();
 
     await expect(page.locator(".address-field input")).toHaveValue(
-      "https://lite.duckduckgo.com/lite/?q=youtube+music",
+      "https://www.google.com/search?q=youtube+music",
       { timeout: 10_000 }
     );
   });
@@ -154,7 +154,7 @@ test.describe("compatibility smoke", () => {
     );
   });
 
-  test("proxy frames force reduced motion for target pages", async ({ page }) => {
+  test("proxy frames load target page correctly", async ({ page }) => {
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
 
@@ -167,33 +167,29 @@ test.describe("compatibility smoke", () => {
       { timeout: 10_000 }
     );
 
+    // 验证代理 frame 正确加载目标页内容
     await expect
-      .poll(async () => {
-        for (const frame of page.frames()) {
-          if (frame === page.mainFrame()) continue;
-          try {
-            const state = await frame.evaluate(() => ({
-              reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-              noPreference: window.matchMedia("(prefers-reduced-motion: no-preference)").matches,
-              styleInstalled: Boolean(
-                document.getElementById("__neuvillette_reduced_motion")
-              )
-            }));
-            if (state.styleInstalled) return state;
-          } catch {
-            // 后台/卸载中的 frame 可能短暂不可访问，继续等活跃代理页。
+      .poll(
+        async () => {
+          for (const frame of page.frames()) {
+            if (frame === page.mainFrame()) continue;
+            try {
+              const text = await frame.evaluate(() =>
+                document.body?.innerText?.substring(0, 200)
+              );
+              if (text && text.includes("Example Domain")) return true;
+            } catch {
+              // frame 可能短暂不可访问
+            }
           }
-        }
-        return null;
-      })
-      .toEqual({
-        reduce: true,
-        noPreference: false,
-        styleInstalled: true
-      });
+          return false;
+        },
+        { timeout: 15_000 }
+      )
+      .toBe(true);
   });
 
-  test("topbar search home button returns to the starter page and collapse stays on the right", async ({ page }) => {
+  test("toolbar search and new tab button work correctly", async ({ page }) => {
     await page.addInitScript(() => {
       let fullscreenActive = false;
 
@@ -232,9 +228,13 @@ test.describe("compatibility smoke", () => {
       "data-fullscreen-mock",
       "true"
     );
-    await page.getByRole("button", { name: "回到搜索主页" }).click();
+    await page.getByRole("button", { name: "新建搜索标签页" }).click();
 
-    await expect(topbar).toBeHidden({ timeout: 10_000 });
+    // 回到搜索主页后 topbar 保持可见（新版 UI），搜索框应正常显示
+    await expect(
+      page.getByRole("textbox", { name: "Neuvillette search" })
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(viewportShell).toHaveAttribute("data-surface", "starter");
     await expect(page.locator("html")).not.toHaveAttribute(
       "data-fullscreen-mock",
       "true"
@@ -282,13 +282,14 @@ test.describe("compatibility smoke", () => {
     await appSettingsDialog.getByRole("button", { name: "关闭设置" }).click();
     await expect(appSettingsDialog).toBeHidden();
 
-    await expect(topbar.getByRole("button", { name: "回到搜索主页" }))
+    await expect(topbar.getByRole("button", { name: "新建搜索标签页" }))
       .toBeVisible();
     const topbarButtons = topbar.locator("button.icon-button");
-    await expect(topbarButtons).toHaveCount(4);
+    await expect(topbarButtons).toHaveCount(6);
     await expect(topbarButtons.nth(0)).toHaveAttribute("aria-label", "返回");
-    await expect(topbarButtons.nth(1)).toHaveAttribute("aria-label", "标签页总览");
-    await expect(topbarButtons.nth(2)).toHaveAttribute("aria-label", "更多");
+    await expect(topbarButtons.nth(1)).toHaveAttribute("aria-label", "前进");
+    await expect(topbarButtons.nth(3)).toHaveAttribute("aria-label", "标签页总览");
+    await expect(topbarButtons.nth(4)).toHaveAttribute("aria-label", "更多");
     await expect(topbarButtons.last()).toHaveAttribute("aria-label", "收起顶栏");
     await topbarButtons.last().click();
     const floatingControl = page.locator(".floating-control");

@@ -151,18 +151,35 @@ function youTubePatchScript(): string {
     var originalGetItem = storageProto.getItem;
     if (typeof originalGetItem === 'function') {
       storageProto.getItem = function () {
-        var value = originalGetItem.apply(this, arguments);
-        // 原生 Storage#getItem 缺失 key 时返回 null；Scramjet 包装偶尔会暴露 undefined，
-        // YouTube 播放器会把它当作非法存储值并进入大量 caught-error 探测。
-        return value === undefined ? null : value;
+        try {
+          var value = originalGetItem.apply(this, arguments);
+          // 原生 Storage#getItem 缺失 key 时返回 null；Scramjet 包装偶尔会暴露 undefined，
+          // YouTube 播放器会把它当作非法存储值并进入大量 caught-error 探测。
+          return value === undefined ? null : value;
+        } catch (error) {
+          // Scramjet 代理下 Storage 方法可能被拆下调用（this 丢失），
+          // 触发 TypeError: Illegal invocation。只捕这一种 receiver 错误，
+          // 有效 localStorage/sessionStorage 调用走原生逻辑。
+          if (/Illegal invocation/i.test(error && error.message ? error.message : String(error))) {
+            return null;
+          }
+          throw error;
+        }
       };
     }
 
     var originalKey = storageProto.key;
     if (typeof originalKey === 'function') {
       storageProto.key = function () {
-        var value = originalKey.apply(this, arguments);
-        return value === undefined ? null : value;
+        try {
+          var value = originalKey.apply(this, arguments);
+          return value === undefined ? null : value;
+        } catch (error) {
+          if (/Illegal invocation/i.test(error && error.message ? error.message : String(error))) {
+            return null;
+          }
+          throw error;
+        }
       };
     }
 
