@@ -28,10 +28,10 @@ import {
 import {
   canonicalizeFrameReportedProxyUrl,
   canonicalizeProxyTargetUrl,
-  DEFAULT_PROXY_PLACEHOLDER,
   RAKKO_HOME_URL,
   consumePendingProxyTarget,
   getGoogleChallengeInfo,
+  getSecurityBlockedNavigation,
   isRakkoSearchHomeUrl,
   normalizeAddressInput,
   readInitialTargetFromSearch,
@@ -56,16 +56,15 @@ import {
   readAdvancedCompatibilityPreference,
   readThemeModePreference,
   readToolbarCollapsedPreference,
-  writeAdvancedCompatibilityPreference,
   writeThemeModePreference,
   writeToolbarCollapsedPreference,
   type AdvancedCompatibilityPreferences,
   type ThemeMode,
 } from "./uiPreferences";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { FindInPage } from "./FindInPage";
 import { DownloadPanel, type DownloadItem } from "./DownloadPanel";
 import { buildStatusDetailsSnapshot } from "./statusDetails";
+import { showSecurityBlockedNavigation } from "./securityBlock";
 import {
   exitBrowserFullscreen,
   useAppPreferenceEffects,
@@ -132,12 +131,6 @@ export default function App() {
     advancedCompatibility.navigationPreflight ||
       shouldRunNavigationPreflight(window.location.search)
   );
-  const navigateToTargetRef = useRef<
-    (
-      rawTarget: string,
-      options?: { skipNavigationPreflight?: boolean }
-    ) => Promise<void> | void
-  >(() => undefined);
   const getActiveIframeRef = useRef<
     () => HTMLIFrameElement | null | undefined
   >(() => undefined);
@@ -169,12 +162,8 @@ export default function App() {
       notice.url || currentUrlRef.current
     );
   }
-  // ====== 提取的 hooks ======
-  // 浮动按钮拖拽
   const floatingDrag = useFloatingDrag();
-  // 页面缩放
   const { zoomLevel, cycleZoom: handleCycleZoom } = useZoom(frameHostRef);
-  // 加载进度条
   const topProgress = useTopProgress();
   const { start: startTopProgress, finish: finishTopProgress } = topProgress;
   function finishLoadingFeedback() {
@@ -577,6 +566,30 @@ export default function App() {
       setMessage("请先登录");
       return;
     }
+    const blockedHosts = session.proxyPolicy?.securityBlockedHosts;
+    const rawBlocked = getSecurityBlockedNavigation(
+      rawTarget,
+      blockedHosts,
+      currentUrlRef.current || address
+    );
+    const targetUrl = canonicalizeProxyTargetUrl(normalizeAddressInput(rawTarget));
+    const targetBlocked =
+      rawBlocked || getSecurityBlockedNavigation(targetUrl, blockedHosts);
+    if (targetBlocked) {
+      showSecurityBlockedNavigation({
+        url: targetBlocked.url,
+        addressEditingRef,
+        starterHomeActiveRef,
+        tabManager,
+        setInstantStarterHome,
+        setAddress,
+        setCurrentUrl,
+        setFailureNotice,
+        setMessage,
+        finishLoadingFeedback,
+      });
+      return;
+    }
     // 使用活跃标签的 frame controller 进行导航，而非始终使用初始帧。
     const activeController =
       tabManager.activeTab?.frameController ?? frameRef.current;
@@ -586,7 +599,6 @@ export default function App() {
     }
     startTopProgress();
     setPageLoading(true);
-    const targetUrl = canonicalizeProxyTargetUrl(normalizeAddressInput(rawTarget));
     const validation = await validateTargetUrl(targetUrl);
     if (!validation.ok) {
       if (validation.blocking) {
@@ -685,7 +697,6 @@ export default function App() {
     activeController.go(navigationUrl);
     writeHistoryEntry(navigationUrl);
   }
-  navigateToTargetRef.current = navigateToTarget;
   async function handleNavigate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await navigateToTarget(address);

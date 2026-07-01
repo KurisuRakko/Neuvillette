@@ -592,69 +592,42 @@ test.describe("compatibility smoke", () => {
     expect(typeof response.diagnostics.retryable).toBe("boolean");
   });
 
-  test("security blocked site renders the viewport failure overlay", async ({ page }) => {
+  test("security blocked site renders the viewport failure overlay without proxy API calls", async ({ page }) => {
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
 
+    const blockedTarget = "https://www.theepochtimes.com/";
+    let validateRequests = 0;
+    let diagnoseRequests = 0;
     await page.route("**/api/proxy/validate**", async (route) => {
       const requestUrl = new URL(route.request().url());
       const target = requestUrl.searchParams.get("url") || "";
-      if (!target.includes("blocked.test")) {
-        await route.continue();
-        return;
-      }
-
-      await route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: false,
-          error: "安全级别不支持",
-          code: "security_level_unsupported",
-          blocking: true
-        })
-      });
+      if (target.includes("theepochtimes.com")) validateRequests += 1;
+      await route.continue();
     });
     await page.route("**/api/proxy/diagnose**", async (route) => {
       const requestUrl = new URL(route.request().url());
       const target = requestUrl.searchParams.get("url") || "";
-      if (!target.includes("blocked.test")) {
-        await route.continue();
-        return;
-      }
-
-      await route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          url: "https://blocked.test/",
-          finalUrl: "https://blocked.test/",
-          stage: "risk",
-          preflightStatus: null,
-          risks: [
-            {
-              code: "security_level_unsupported",
-              message: "该站点不支持在当前安全级别下通过代理访问"
-            }
-          ],
-          blocking: true
-        })
-      });
+      if (target.includes("theepochtimes.com")) diagnoseRequests += 1;
+      await route.continue();
     });
 
     const searchInput = page.getByRole("textbox", { name: "Neuvillette search" });
     await expect(searchInput).toBeVisible({ timeout: 15_000 });
-    await searchInput.fill("https://blocked.test/");
+    await searchInput.fill(blockedTarget);
     await searchInput.press("Enter");
 
     await expect(page.locator(".proxy-failure-state")).toBeVisible({
       timeout: 10_000
     });
-    await expect(page.locator(".proxy-failure-state h1")).toHaveText("访问失败");
+    await expect(page.locator(".proxy-failure-state h1")).toHaveText("链接已屏蔽");
     await expect(page.locator(".proxy-failure-message")).toHaveText(
-      "安全级别不支持"
+      "您正在访问诈骗网站，为了保护您的安全 已经屏蔽链接"
     );
     await expect(page.getByRole("button", { name: "重试" })).toBeVisible();
     await expect(page.getByRole("button", { name: "返回首页" })).toBeVisible();
+    expect(validateRequests).toBe(0);
+    expect(diagnoseRequests).toBe(0);
   });
 
   test("navigate to DuckDuckGo Lite renders proxy frame", async ({ page }) => {

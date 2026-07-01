@@ -10,6 +10,32 @@ import type { AppConfig } from "../types.js";
 
 const BLOCKED_HOSTNAMES = new Set(["localhost"]);
 export const SECURITY_LEVEL_UNSUPPORTED_CODE = "security_level_unsupported";
+export const DEFAULT_PROXY_SECURITY_BLOCKED_HOSTS = [
+  "theepochtimes.com",
+  "*.theepochtimes.com",
+  "epochtimes.com",
+  "*.epochtimes.com",
+  "dajiyuan",
+  "*.dajiyuan",
+  "dajiyuan.com",
+  "*.dajiyuan.com",
+  "dajiyuan.org",
+  "*.dajiyuan.org",
+  "dajiyuan.net",
+  "*.dajiyuan.net",
+  "falundafa.org",
+  "*.falundafa.org",
+  "falungong.org",
+  "*.falungong.org",
+  "faluninfo.net",
+  "*.faluninfo.net",
+  "falunhr.org",
+  "*.falunhr.org",
+  "minghui.org",
+  "*.minghui.org",
+  "ntdtv.com",
+  "*.ntdtv.com"
+] as const;
 
 export class ProxySecurityBlockedError extends RangeError {
   code = SECURITY_LEVEL_UNSUPPORTED_CODE;
@@ -21,6 +47,19 @@ export class ProxySecurityBlockedError extends RangeError {
 
 function normalizeHostname(hostname: string): string {
   return hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+}
+
+function normalizeHostPattern(pattern: string): string {
+  return pattern.trim().replace(/\.$/, "").toLowerCase();
+}
+
+export function effectiveProxySecurityBlockedHosts(config: AppConfig): string[] {
+  const hosts = [
+    ...DEFAULT_PROXY_SECURITY_BLOCKED_HOSTS,
+    ...config.proxySecurityBlockedHosts
+  ].map(normalizeHostPattern).filter(Boolean);
+
+  return [...new Set(hosts)];
 }
 
 function hostMatchesPattern(host: string, pattern: string): boolean {
@@ -45,7 +84,7 @@ function assertAllowedHost(hostname: string, config: AppConfig): void {
 
 function assertNotSecurityBlockedHost(hostname: string, config: AppConfig): void {
   const host = normalizeHostname(hostname);
-  const blocked = config.proxySecurityBlockedHosts.some((pattern) =>
+  const blocked = effectiveProxySecurityBlockedHosts(config).some((pattern) =>
     hostMatchesPattern(host, pattern)
   );
 
@@ -202,7 +241,7 @@ export async function resolveAndValidateHostname(
         for (const addr of aaaaRecords) {
           records.push({ address: addr, family: 6 });
         }
-      } catch (_) {
+      } catch {
         // IPv6 不是必需的
       }
       setCachedDns(hostname, records);
@@ -210,7 +249,7 @@ export async function resolveAndValidateHostname(
         assertPublicIpAddress(record.address);
       }
       return;
-    } catch (_fallbackError) {
+    } catch {
       throw primaryError;
     }
   }

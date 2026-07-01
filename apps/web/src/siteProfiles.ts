@@ -581,6 +581,19 @@ export const WIKIPEDIA_PROFILE: SiteProfile = {
   hostPattern: wikipediaHostPattern,
   hosts: wikipediaHosts,
   category: "knowledge",
+  headerProfile: {
+    acceptLanguage: "en-US",
+  },
+  scramjetFlags: {
+    // Wikipedia 的 ResourceLoader 使用高度混淆的模块系统，
+    // 解构重写可能破坏模块加载器，导致 URL 规范化循环或页面重载。
+    destructureRewrites: false,
+    // Wikipedia 的批量资源加载会产生大量预期内的 caught-error（如模块不存在回退），
+    // 关闭错误捕获以减少日志噪声和性能损耗。
+    captureErrors: false,
+    // 重写产生无效 JS 时跳过注入，避免 ResourceLoader 链式加载异常。
+    allowInvalidJs: false,
+  },
   diagnosticHints: {
     emptyPageHeuristics: ["wikipedia", "wiki", "article", "encyclopedia"],
     safeProbePaths: ["/"],

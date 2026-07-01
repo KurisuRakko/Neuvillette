@@ -4,6 +4,7 @@ import {
   assertBareRemoteAllowed,
   assertPublicIpAddress,
   createSafeLookup,
+  effectiveProxySecurityBlockedHosts,
   formatProxyValidationError,
   SECURITY_LEVEL_UNSUPPORTED_CODE,
   validateProxyInput
@@ -91,6 +92,28 @@ describe("urlGuard", () => {
     expect(() =>
       validateProxyInput("https://blocked.test", lockedConfig)
     ).toThrow();
+  });
+
+  it("blocks built-in security-denied hosts even without env configuration", () => {
+    const builtInConfig = loadConfig({
+      nodeEnv: "test",
+      sessionSecret: "test-session-secret-with-more-than-32-chars",
+      proxyAllowedHosts: ["*"],
+      proxySecurityBlockedHosts: []
+    });
+
+    expect(effectiveProxySecurityBlockedHosts(builtInConfig)).toEqual(
+      expect.arrayContaining(["theepochtimes.com", "*.theepochtimes.com"])
+    );
+    expect(() =>
+      validateProxyInput("https://www.theepochtimes.com/", builtInConfig)
+    ).toThrow("安全级别不支持");
+    expect(() =>
+      validateProxyInput("https://dajiyuan/", builtInConfig)
+    ).toThrow("安全级别不支持");
+    expect(() =>
+      assertBareRemoteAllowed(new URL("wss://falundafa.org/socket"), builtInConfig)
+    ).toThrow("安全级别不支持");
   });
 
   it("blocks configured security-denied hosts before DNS or Bare transport", async () => {

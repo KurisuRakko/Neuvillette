@@ -114,6 +114,11 @@ export type CompatibilityResponseInfo = {
   headers: [string, string][];
 };
 
+export type SecurityBlockedNavigation = {
+  url: string;
+  hostname: string;
+};
+
 function parseUrl(url: string): URL | null {
   try {
     return new URL(url);
@@ -175,6 +180,29 @@ function safeSessionStorage(): Storage | null {
 
 function hostMatches(host: string, domains: string[]): boolean {
   return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function normalizeHostPattern(pattern: string): string {
+  return pattern.trim().replace(/\.$/, "").toLowerCase();
+}
+
+function normalizeHostname(hostname: string): string {
+  return hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "").toLowerCase();
+}
+
+export function hostMatchesSecurityBlockedPattern(
+  hostname: string,
+  patterns: readonly string[]
+): boolean {
+  const host = normalizeHostname(hostname);
+  return patterns.map(normalizeHostPattern).filter(Boolean).some((pattern) => {
+    if (pattern === "*") return true;
+    if (pattern.startsWith("*.")) {
+      const suffix = pattern.slice(2);
+      return host !== suffix && host.endsWith(`.${suffix}`);
+    }
+    return host === pattern;
+  });
 }
 
 function readSearchTerm(url: URL): string | null {
@@ -347,6 +375,68 @@ export function decodeProxyPathTarget(pathname: string): string | null {
   }
 
   return null;
+}
+
+function readShellParamTarget(value: string): string | null {
+  if (!value.startsWith("?")) return null;
+  return new URLSearchParams(value).get(INITIAL_TARGET_PARAM);
+}
+
+function parseProxyPathNavigationTarget(value: string): URL | null {
+  const parsed = parseUrl(value);
+  const pathname = parsed?.pathname || value;
+  const target = decodeProxyPathTarget(pathname);
+  return parseHttpTargetUrl(target);
+}
+
+function parseNavigationCandidate(
+  value: string,
+  baseUrl?: string
+): URL | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const shellTarget = readShellParamTarget(trimmed);
+  const shellUrl = parseHttpTargetUrl(shellTarget);
+  if (shellUrl) return shellUrl;
+
+  const proxyPathTarget = parseProxyPathNavigationTarget(trimmed);
+  if (proxyPathTarget) return proxyPathTarget;
+
+  const direct = parseHttpTargetUrl(trimmed);
+  if (direct) return direct;
+
+  const base = parseHttpTargetUrl(baseUrl);
+  if (base && trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    try {
+      return new URL(trimmed, base);
+    } catch {
+      return null;
+    }
+  }
+
+  // 对明确写成受限裸主机名的输入（如 dajiyuan）提前拦截；
+  // 含空格的普通搜索词不在这里升级成 URL。
+  if (/^[a-z0-9.-]+$/i.test(trimmed)) {
+    return parseHttpTargetUrl(`https://${trimmed}/`);
+  }
+
+  return null;
+}
+
+export function getSecurityBlockedNavigation(
+  value: string,
+  patterns: readonly string[] | undefined,
+  baseUrl?: string
+): SecurityBlockedNavigation | null {
+  if (!patterns || patterns.length === 0) return null;
+
+  const parsed = parseNavigationCandidate(value, baseUrl);
+  if (!parsed) return null;
+
+  return hostMatchesSecurityBlockedPattern(parsed.hostname, patterns)
+    ? { url: parsed.href, hostname: normalizeHostname(parsed.hostname) }
+    : null;
 }
 
 export function createShellUrlForTarget(target: string, search = ""): string {

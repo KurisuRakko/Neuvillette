@@ -2,6 +2,8 @@ import type { CompatibilityIssue } from "./compatibility";
 import type { DiagnoseResponse, ProxyPreflightRisk } from "./types";
 
 export const SECURITY_LEVEL_UNSUPPORTED_CODE = "security_level_unsupported";
+export const SECURITY_BLOCKED_MESSAGE =
+  "您正在访问诈骗网站，为了保护您的安全 已经屏蔽链接";
 
 export type ProxyFailureNotice = {
   kind:
@@ -31,12 +33,12 @@ export type ProxyFailureMessagePayload = {
   url?: string;
 };
 
-function securityUnsupportedNotice(url?: string): ProxyFailureNotice {
+export function securityBlockedNotice(url?: string): ProxyFailureNotice {
   return {
     kind: "security_level_unsupported",
-    title: "访问失败",
-    message: "安全级别不支持",
-    detail: "该站点不支持在当前安全级别下通过代理访问。",
+    title: "链接已屏蔽",
+    message: SECURITY_BLOCKED_MESSAGE,
+    detail: "Neuvillette 已停止继续加载该链接，也不会把目标地址发送到代理服务。",
     blocking: true,
     url
   };
@@ -146,7 +148,7 @@ export function failureNoticeFromDiagnose(
       diagnosis.blocking ||
       diagnosis.code === SECURITY_LEVEL_UNSUPPORTED_CODE
     ) {
-      return securityUnsupportedNotice(fallbackUrl);
+      return securityBlockedNotice(fallbackUrl);
     }
     return null;
   }
@@ -156,7 +158,7 @@ export function failureNoticeFromDiagnose(
     diagnosis.blocking ||
     risk?.code === SECURITY_LEVEL_UNSUPPORTED_CODE
   ) {
-    return securityUnsupportedNotice(diagnosis.url || fallbackUrl);
+    return securityBlockedNotice(diagnosis.url || fallbackUrl);
   }
 
   if (risk && requiresDirectAccess(risk)) {
@@ -174,7 +176,7 @@ export function failureNoticeFromCompatibilityIssue(
   }
 
   if (issue.kind === "security_level_unsupported") {
-    return securityUnsupportedNotice(issue.url);
+    return securityBlockedNotice(issue.url);
   }
 
   return null;
@@ -184,7 +186,7 @@ export function failureNoticeFromProxyMessage(
   payload: ProxyFailureMessagePayload
 ): ProxyFailureNotice {
   if (payload.kind === "security_level_unsupported") {
-    return securityUnsupportedNotice(payload.url);
+    return securityBlockedNotice(payload.url);
   }
 
   if (payload.kind === "render_failed") {

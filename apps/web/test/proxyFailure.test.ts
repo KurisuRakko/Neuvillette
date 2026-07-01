@@ -4,6 +4,7 @@ import {
   failureNoticeFromCompatibilityIssue,
   failureNoticeFromDiagnose,
   failureNoticeFromProxyMessage,
+  SECURITY_BLOCKED_MESSAGE,
   SECURITY_LEVEL_UNSUPPORTED_CODE,
   shouldShowProxyFailureOverlay
 } from "../src/proxyFailure";
@@ -28,8 +29,8 @@ describe("proxy failure notices", () => {
 
     expect(failureNoticeFromDiagnose(diagnosis, diagnosis.url)).toMatchObject({
       kind: "security_level_unsupported",
-      title: "访问失败",
-      message: "安全级别不支持",
+      title: "链接已屏蔽",
+      message: SECURITY_BLOCKED_MESSAGE,
       blocking: true,
       url: "https://blocked.test/"
     });

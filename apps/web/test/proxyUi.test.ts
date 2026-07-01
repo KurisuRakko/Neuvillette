@@ -12,6 +12,8 @@ import {
   decodeProxyPathTarget,
   getCompatibilityWarningForResponse,
   getGoogleChallengeInfo,
+  getSecurityBlockedNavigation,
+  hostMatchesSecurityBlockedPattern,
   isDuckDuckGoLiteSearchUrl,
   isFullDuckDuckGoUrl,
   isRakkoSearchHomeUrl,
@@ -120,6 +122,41 @@ describe("proxy UI helpers", () => {
       decodeProxyPathTarget("/proxy/abc/javascript%3Aalert(1)")
     ).toBeNull();
     expect(decodeProxyPathTarget("/regular/path")).toBeNull();
+  });
+
+  it("detects security-blocked navigation targets before proxy API calls", () => {
+    const blockedHosts = [
+      "theepochtimes.com",
+      "*.theepochtimes.com",
+      "dajiyuan",
+      "*.dajiyuan",
+      "dajiyuan.com",
+      "*.dajiyuan.com"
+    ];
+
+    expect(hostMatchesSecurityBlockedPattern("www.theepochtimes.com", blockedHosts)).toBe(true);
+    expect(getSecurityBlockedNavigation("dajiyuan", blockedHosts)).toMatchObject({
+      url: "https://dajiyuan/",
+      hostname: "dajiyuan"
+    });
+    expect(
+      getSecurityBlockedNavigation("https://sub.dajiyuan.com/path", blockedHosts)
+    ).toMatchObject({ hostname: "sub.dajiyuan.com" });
+    expect(
+      getSecurityBlockedNavigation(
+        "?url=https%3A%2F%2Fwww.theepochtimes.com%2F",
+        blockedHosts
+      )
+    ).toMatchObject({ url: "https://www.theepochtimes.com/" });
+    expect(
+      getSecurityBlockedNavigation(
+        "/proxy/abc/https%3A%2F%2Fwww.theepochtimes.com%2Fworld%2F",
+        blockedHosts
+      )
+    ).toMatchObject({ hostname: "www.theepochtimes.com" });
+
+    expect(getSecurityBlockedNavigation("dajiyuan news", blockedHosts)).toBeNull();
+    expect(getSecurityBlockedNavigation("https://example.com/", blockedHosts)).toBeNull();
   });
 
   it("creates shell URLs that keep the topbar around shared targets", () => {

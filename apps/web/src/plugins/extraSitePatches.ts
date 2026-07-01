@@ -85,6 +85,46 @@ function wikipediaPatchScript(): string {
   // 部分图片使用 srcset 可能因代理 URL 重写而加载失败。
   // 这里统一修复被二次套入 /proxy/ 的 Wikimedia 媒体地址。
 
+  // ── 导航稳定化 ──
+  // Wikipedia 的 ResourceLoader 会在页面加载时对 URL 做规范化检查，
+  // 例如确保协议一致、路径格式正确。在代理环境中，location.href 返回的是
+  // Scramjet 重写后的 URL，与 Wikipedia 期望的规范格式不一致时，
+  // 会导致 setter 写入 → 触发 SW 导航 → 新页面又做检查 → 循环。
+  //
+  // 通过去重守卫阻止对相同规范化 URL 的重复导航。
+
+  var __lastNavUrl = '';
+
+  function __dedupNav(url) {
+    var norm = String(url).replace(/[?#].*$/, '').replace(/\\/+$/, '');
+    if (norm && norm === __lastNavUrl) return true;
+    __lastNavUrl = norm;
+    return false;
+  }
+
+  // location.replace 去重（Scramjet 会代理底层调用）
+  try {
+    var __origReplace = window.location.replace;
+    window.location.replace = function (url) {
+      if (__dedupNav(url)) return;
+      return __origReplace.call(window.location, url);
+    };
+  } catch (_) {}
+
+  // location.assign 去重
+  try {
+    var __origAssign = window.location.assign;
+    window.location.assign = function (url) {
+      if (__dedupNav(url)) return;
+      return __origAssign.call(window.location, url);
+    };
+  } catch (_) {}
+
+  // 在页面可见性变化时重置导航锁，允许用户手动刷新
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) __lastNavUrl = '';
+  });
+
   function decodeLoose(value) {
     var current = String(value || '');
     for (var i = 0; i < 4; i++) {

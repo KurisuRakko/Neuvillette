@@ -20,6 +20,10 @@ export type SessionResponse = {
       returnTo: string;
     };
   };
+  proxyPolicy?: {
+    /** 服务端下发的安全阻断域名列表，前端只用于提前拒绝导航。 */
+    securityBlockedHosts: string[];
+  };
 };
 
 export type ValidateUrlResponse =

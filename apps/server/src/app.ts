@@ -25,6 +25,7 @@ import { diagnoseProxyTarget } from "./diagnose.js";
 import {
   assertBareRemoteAllowed,
   createSafeLookup,
+  effectiveProxySecurityBlockedHosts,
   formatProxyValidationError,
   isProxySecurityBlockedError,
   resolveAndValidateHostname,
@@ -436,7 +437,10 @@ export async function buildApp(
           user: null,
           proxyReady: false,
           devAuthAvailable: config.devAuthEnabled,
-          auth: publicAuthConfig(config)
+          auth: publicAuthConfig(config),
+          proxyPolicy: {
+            securityBlockedHosts: effectiveProxySecurityBlockedHosts(config)
+          }
         };
       }
     }
@@ -451,6 +455,9 @@ export async function buildApp(
       proxyReady: Boolean(session),
       devAuthAvailable: config.devAuthEnabled,
       auth: publicAuthConfig(config),
+      proxyPolicy: {
+        securityBlockedHosts: effectiveProxySecurityBlockedHosts(config)
+      },
       // 路径配置暴露给前端，支持自定义前缀
       paths: {
         bareSessionPrefix: config.paths.bareSessionPrefix,
