@@ -47,6 +47,8 @@ export const YOUTUBE_PROFILE: SiteProfile = {
   headerProfile: {
     // YouTube uses Google's anti-bot infrastructure; needs consistent Chrome headers
     acceptLanguage: "en-US",
+    // googlevideo CDN 校验 Referer 是否为 youtube.com，否则返回 403
+    refererOverride: "https://www.youtube.com/",
   },
   scramjetFlags: {
     // YouTube 播放器会大量 throw/catch 存储、Cast 和 codec 探测异常。

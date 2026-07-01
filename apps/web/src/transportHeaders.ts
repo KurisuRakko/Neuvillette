@@ -425,6 +425,15 @@ function isYouTubeSabrFetch(remote: URL | undefined, method: string | undefined)
     (remote.searchParams.get("sabr") === "1" || remote.searchParams.get("rqh") === "1");
 }
 
+/** 检测是否为 YouTube 视频流请求（包括常规 GET videoplayback 和 SABR POST）。
+ *  googlevideo.com 要求 Referer 为 https://www.youtube.com/，否则返回 403。 */
+function isYouTubeVideoFetch(remote: URL | undefined): boolean {
+  if (!remote) return false;
+  const hostname = remote.hostname.toLowerCase();
+  return hostname.endsWith(".googlevideo.com") &&
+    remote.pathname.toLowerCase().includes("videoplayback");
+}
+
 function defaultAcceptForDestination(destination: string): string {
   switch (destination) {
     case "document":
@@ -517,6 +526,8 @@ export function withBrowserCompatibilityHeaders(
   });
 
   const youtubeSabrFetch = isYouTubeSabrFetch(options.remote, options.method);
+  /** YouTube 视频流请求（包括常规 GET 和 SABR POST），Referer/Origin 需指向 youtube.com */
+  const youtubeVideoFetch = isYouTubeVideoFetch(options.remote);
   const destination = youtubeSabrFetch
     ? "empty"
     : inferRequestDestination(nextHeaders, options.remote);
@@ -627,8 +638,8 @@ export function withBrowserCompatibilityHeaders(
     }
   }
 
-  // Referer
-  const referer = youtubeSabrFetch
+  // Referer — YouTube 视频流请求需要指向 youtube.com，否则 googlevideo CDN 返回 403
+  const referer = youtubeVideoFetch
     ? "https://www.youtube.com/"
     : originReferer(options.remote);
   if (options.originRefererRewrite ?? true) {
@@ -637,14 +648,14 @@ export function withBrowserCompatibilityHeaders(
     }
     if (
       referer &&
-      (refererSubresourceDestinations.has(destination) || youtubeSabrFetch) &&
+      (refererSubresourceDestinations.has(destination) || youtubeVideoFetch) &&
       !hasHeader(nextHeaders, "referer")
     ) {
       nextHeaders.push(["Referer", referer]);
     }
 
-    // Origin
-    const origin = youtubeSabrFetch
+    // Origin — YouTube 视频流请求需要指向 youtube.com
+    const origin = youtubeVideoFetch
       ? "https://www.youtube.com"
       : targetOrigin(options.remote);
     if (origin && shouldRewriteAppOriginHeader(nextHeaders, "origin", appOrigin)) {
