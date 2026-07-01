@@ -19,6 +19,15 @@ import {
   normalizeAdvancedCompatibilityPreferences,
   type AdvancedCompatibilityPreferences,
 } from "./uiPreferences";
+import {
+  clearSafariControllerRecoveryAttempt,
+  describeServiceWorkerRegistration,
+  hasSafariControllerRecoveryAttempted,
+  initializationErrorMessage,
+  isSafariLikeBrowser,
+  markSafariControllerRecoveryAttempt,
+  shouldAttemptSafariControllerRecovery,
+} from "./serviceWorkerStartup";
 
 export type ScramjetRuntime = Pick<
   typeof ScramjetExports,
@@ -40,6 +49,9 @@ const proxyPrefix = "/proxy/";
 /** 弱网下放宽至 15s，允许更多 TCP 重传和路由收敛时间。 */
 const bareTransportTimeoutMs = 15_000;
 const runtimeScriptTimeoutMs = 8_000;
+const serviceWorkerActivationTimeoutMs = 5_000;
+const serviceWorkerControllerTimeoutMs = 5_000;
+const controllerWaitTimeoutMs = 10_000;
 
 const loadedRuntimeScripts = new Map<string, Promise<void>>();
 
@@ -117,10 +129,97 @@ async function withTimeout<T>(
   });
 }
 
-async function registerServiceWorker(): Promise<ServiceWorker | null> {
+function registrationSnapshot(registration: ServiceWorkerRegistration) {
+  return {
+    active: Boolean(registration.active),
+    waiting: Boolean(registration.waiting),
+    installing: Boolean(registration.installing),
+    controller: Boolean(navigator.serviceWorker.controller),
+  };
+}
+
+async function waitForPendingWorker(
+  registration: ServiceWorkerRegistration,
+  onStage?: (stage: string) => void
+): Promise<void> {
+  const pendingWorker = registration.installing || registration.waiting;
+  if (!pendingWorker) return;
+
+  onStage?.(`等待 Service Worker ${pendingWorker.state || "安装"}`);
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      pendingWorker.addEventListener(
+        "statechange",
+        () => {
+          if (pendingWorker.state === "activated") resolve();
+        },
+        { once: false }
+      );
+    }),
+    new Promise<void>((resolve) =>
+      window.setTimeout(resolve, serviceWorkerActivationTimeoutMs)
+    ),
+  ]);
+}
+
+async function waitForControllerClaim(
+  registration: ServiceWorkerRegistration,
+  onStage?: (stage: string) => void
+): Promise<boolean> {
+  if (navigator.serviceWorker.controller) return true;
+  if (!registration.active) return false;
+
+  onStage?.("等待 Service Worker 接管页面");
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      navigator.serviceWorker.addEventListener(
+        "controllerchange",
+        () => resolve(),
+        { once: true }
+      );
+    }),
+    new Promise<void>((resolve) =>
+      window.setTimeout(resolve, serviceWorkerControllerTimeoutMs)
+    ),
+  ]);
+
+  return Boolean(navigator.serviceWorker.controller);
+}
+
+function maybeReloadForSafariControllerClaim(
+  registration: ServiceWorkerRegistration,
+  onStage?: (stage: string) => void
+): boolean {
+  const snapshot = registrationSnapshot(registration);
+  const alreadyAttempted = hasSafariControllerRecoveryAttempted();
+
+  if (
+    !shouldAttemptSafariControllerRecovery({
+      userAgent: navigator.userAgent,
+      hasActiveWorker: snapshot.active,
+      hasController: snapshot.controller,
+      alreadyAttempted,
+    })
+  ) {
+    return false;
+  }
+
+  if (!markSafariControllerRecoveryAttempt()) {
+    throw new Error(
+      "Safari 已激活 Service Worker，但当前隐私/存储设置阻止记录恢复状态；请退出无痕模式或允许网站数据后重试。"
+    );
+  }
+
+  onStage?.("Safari 正在接管 Service Worker");
+  window.location.reload();
+  return true;
+}
+
+async function registerServiceWorker(
+  onStage?: (stage: string) => void
+): Promise<ServiceWorker> {
   if (!("serviceWorker" in navigator)) {
-    console.warn("[Neuvillette] 当前浏览器不支持 Service Worker，代理功能将受限");
-    return null;
+    throw new Error("当前浏览器不支持 Service Worker，代理无法初始化。");
   }
 
   try {
@@ -129,39 +228,12 @@ async function registerServiceWorker(): Promise<ServiceWorker | null> {
     });
     await registration.update().catch(() => undefined);
 
-    const pendingWorker = registration.installing || registration.waiting;
-    if (pendingWorker) {
-      await Promise.race([
-        new Promise<void>((resolve) => {
-          pendingWorker.addEventListener(
-            "statechange",
-            () => {
-              if (pendingWorker.state === "activated") resolve();
-            },
-            { once: false }
-          );
-        }),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 5_000))
-      ]);
-    }
+    await waitForPendingWorker(registration, onStage);
 
+    onStage?.("确认 Service Worker ready");
     await navigator.serviceWorker.ready;
 
-    if (
-      registration.active &&
-      navigator.serviceWorker.controller !== registration.active
-    ) {
-      await Promise.race([
-        new Promise<void>((resolve) => {
-          navigator.serviceWorker.addEventListener(
-            "controllerchange",
-            () => resolve(),
-            { once: true }
-          );
-        }),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 5_000))
-      ]);
-    }
+    const controllerClaimed = await waitForControllerClaim(registration, onStage);
 
     const serviceWorker =
       registration.active ||
@@ -170,14 +242,36 @@ async function registerServiceWorker(): Promise<ServiceWorker | null> {
       registration.installing;
 
     if (!serviceWorker) {
-      console.warn("[Neuvillette] Service Worker 激活超时，代理功能将不可用");
-      return null;
+      const state = describeServiceWorkerRegistration(
+        registrationSnapshot(registration)
+      );
+      throw new Error(`Service Worker 激活超时（${state}）。`);
     }
 
+    if (!controllerClaimed) {
+      if (maybeReloadForSafariControllerClaim(registration, onStage)) {
+        throw new Error(
+          "Safari 首次接管代理 Service Worker，已自动刷新一次。"
+        );
+      }
+
+      const state = describeServiceWorkerRegistration(
+        registrationSnapshot(registration)
+      );
+      if (isSafariLikeBrowser(navigator.userAgent)) {
+        throw new Error(
+          `Service Worker 已激活但 Safari 尚未接管当前页面（${state}）。请关闭无痕模式，或清除本站网站数据后重试。`
+        );
+      }
+    }
+
+    clearSafariControllerRecoveryAttempt();
     return serviceWorker;
   } catch (err) {
     console.warn("[Neuvillette] Service Worker 注册失败:", err);
-    return null;
+    throw new Error(
+      initializationErrorMessage("Service Worker 注册失败，请刷新后重试。", err)
+    );
   }
 }
 
@@ -293,13 +387,7 @@ export async function getOrCreateController(
 
   const promise = (async () => {
     onStage?.("注册 Service Worker");
-    const serviceWorker = await registerServiceWorker();
-    if (!serviceWorker) {
-      throw new Error(
-        "Service Worker 未能激活。请检查浏览器是否处于隐私模式，" +
-        "或尝试刷新页面重试。"
-      );
-    }
+    const serviceWorker = await registerServiceWorker(onStage);
 
     onStage?.("加载 Scramjet runtime");
     const runtime = await loadScramjetRuntime();
@@ -359,7 +447,12 @@ export async function getOrCreateController(
       scramjetConfig: config
     });
 
-    await controller.wait();
+    onStage?.("等待 Scramjet Controller 就绪");
+    await withTimeout(
+      Promise.resolve(controller.wait()),
+      controllerWaitTimeoutMs,
+      "Scramjet Controller 初始化超时，请刷新页面重试。"
+    );
 
     if (import.meta.env.DEV) {
       console.info("[Neuvillette] Scramjet runtime ready", {

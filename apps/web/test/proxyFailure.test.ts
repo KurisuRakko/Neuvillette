@@ -4,6 +4,7 @@ import {
   failureNoticeFromCompatibilityIssue,
   failureNoticeFromDiagnose,
   failureNoticeFromProxyMessage,
+  initializationFailedNotice,
   SECURITY_BLOCKED_MESSAGE,
   SECURITY_LEVEL_UNSUPPORTED_CODE,
   shouldShowProxyFailureOverlay
@@ -11,6 +12,17 @@ import {
 import type { DiagnoseResponse } from "../src/types";
 
 describe("proxy failure notices", () => {
+  it("redacts sensitive initialization details", () => {
+    const notice = initializationFailedNotice(
+      "token=abc /bare-session/raw-secret/v3/ Bearer very.secret.value"
+    );
+
+    expect(notice.detail).toContain("token=[已隐藏]");
+    expect(notice.detail).toContain("/bare-session/[已隐藏]/v3/");
+    expect(notice.detail).toContain("Bearer [已隐藏]");
+    expect(notice.detail).not.toContain("raw-secret");
+  });
+
   it("turns blocking security diagnostics into the security overlay copy", () => {
     const diagnosis: DiagnoseResponse = {
       ok: true,

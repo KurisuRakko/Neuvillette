@@ -1,4 +1,5 @@
 import type { CompatibilityIssue } from "./compatibility";
+import { redactSensitiveText } from "./sensitiveText";
 import type { DiagnoseResponse, ProxyPreflightRisk } from "./types";
 
 export const SECURITY_LEVEL_UNSUPPORTED_CODE = "security_level_unsupported";
@@ -130,7 +131,7 @@ export function initializationFailedNotice(detail?: string): ProxyFailureNotice 
     kind: "initialization_failed",
     title: "代理初始化失败",
     message: "代理运行环境没有准备好，请重试。",
-    detail,
+    detail: redactSensitiveText(detail),
     blocking: false
   };
 }

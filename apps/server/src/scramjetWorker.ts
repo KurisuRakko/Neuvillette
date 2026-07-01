@@ -1,6 +1,18 @@
+import type { ProxyRuntimeVersions } from "./staticPaths.js";
 import type { ProxyPathsConfig } from "./types.js";
 
-export function buildScramjetServiceWorker(paths: ProxyPathsConfig): string {
+function cacheVersionSegment(versions: ProxyRuntimeVersions): string {
+  return `scramjet-${versions.scramjet}-controller-${versions.controller}`
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function buildScramjetServiceWorker(
+  paths: ProxyPathsConfig,
+  versions: ProxyRuntimeVersions
+): string {
+  const staticCacheName = `neuvillette-static-${cacheVersionSegment(versions)}`;
+
   return `
 importScripts("${paths.controllerPrefix}controller.sw.js");
 
@@ -101,7 +113,7 @@ function addProxyDocumentIsolationHeaders(response, request) {
 // 缓存 Scramjet 运行时、Controller 注入脚本和 WASM，这些资源在部署更新前不变。
 // 策略：Cache-First（优先缓存），后台 stale-while-revalidate 更新。
 
-const STATIC_CACHE_NAME = "neuvillette-static-v1";
+const STATIC_CACHE_NAME = ${JSON.stringify(staticCacheName)};
 const STATIC_CACHE_PATTERNS = [
   new URL("${paths.scramPrefix}scramjet_bundled.js", self.location.origin).href,
   new URL("${paths.scramPrefix}scramjet.js", self.location.origin).href,

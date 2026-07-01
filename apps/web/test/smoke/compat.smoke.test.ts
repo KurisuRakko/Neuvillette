@@ -19,6 +19,50 @@ const DEFAULT_URL = "https://lite.duckduckgo.com/lite/";
 const PRODUCT_NAME = "Neuvillette";
 const OPEN_DIRECT_TOAST_MESSAGE =
   "这个页面可能无法在代理内完成验证，建议直接打开目标站点";
+const DIAGNOSE_FETCH_COUNTER_KEY = "__neuvilletteDiagnoseFetchCalls";
+
+type DiagnoseFetchMock = {
+  targetIncludes: string;
+  body: unknown;
+};
+
+async function trackDiagnoseFetches(
+  page: Page,
+  mock?: DiagnoseFetchMock
+): Promise<void> {
+  await page.addInitScript(
+    ({ key, mock }) => {
+      const counters = window as unknown as Record<string, number>;
+      counters[key] = 0;
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const rawUrl =
+          typeof input === "string" || input instanceof URL
+            ? String(input)
+            : input.url;
+        const requestUrl = new URL(rawUrl, window.location.href);
+        if (requestUrl.pathname === "/api/proxy/diagnose") {
+          counters[key] = (counters[key] || 0) + 1;
+          const target = requestUrl.searchParams.get("url") || "";
+          if (mock && target.includes(mock.targetIncludes)) {
+            return new Response(JSON.stringify(mock.body), {
+              headers: { "Content-Type": "application/json" }
+            });
+          }
+        }
+        return originalFetch(input, init);
+      }) as typeof window.fetch;
+    },
+    { key: DIAGNOSE_FETCH_COUNTER_KEY, mock }
+  );
+}
+
+async function readDiagnoseFetchCalls(page: Page): Promise<number> {
+  return page.evaluate(
+    (key) => (window as unknown as Record<string, number>)[key] || 0,
+    DIAGNOSE_FETCH_COUNTER_KEY
+  );
+}
 
 async function submitAddressNavigation(
   page: Page,
@@ -27,13 +71,13 @@ async function submitAddressNavigation(
   const addressInput = page.locator(".address-field input");
   if (await addressInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
     await addressInput.fill(targetUrl);
+    await expect(addressInput).toHaveValue(targetUrl);
 
     // 地址栏在真实导航时可能被 React 重新挂载；提交表单能保留同一条产品路径，
-    // 同时避免 Playwright 等待旧 input 的 Enter 事件导致偶发 detach。
-    await page.locator(".address-form").evaluate((form) => {
-      if (form instanceof HTMLFormElement) {
-        form.requestSubmit();
-      }
+    // WebKit 在 reload 后需要等一帧让 React 收到 input 更新，再触发 submit。
+    await page.locator(".address-form").evaluate(async (form) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (form instanceof HTMLFormElement) form.requestSubmit();
     });
     return;
   }
@@ -331,11 +375,7 @@ test.describe("compatibility smoke", () => {
   });
 
   test("advanced compatibility settings default to compatibility first and persist", async ({ page }) => {
-    let diagnoseCalls = 0;
-    await page.route("**/api/proxy/diagnose**", async (route) => {
-      diagnoseCalls += 1;
-      await route.continue();
-    });
+    await trackDiagnoseFetches(page);
 
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
@@ -371,7 +411,7 @@ test.describe("compatibility smoke", () => {
     await expect(dialog).toBeHidden();
 
     await submitAddressNavigation(page, "https://example.org/");
-    await expect.poll(() => diagnoseCalls).toBeGreaterThan(0);
+    await expect.poll(() => readDiagnoseFetchCalls(page)).toBeGreaterThan(0);
 
     await page.reload();
     await expect(topbar).toBeVisible({ timeout: 10_000 });
@@ -456,25 +496,17 @@ test.describe("compatibility smoke", () => {
   });
 
   test("normal navigation does not call diagnose by default", async ({ page }) => {
-    let diagnoseCalls = 0;
-    await page.route("**/api/proxy/diagnose**", async (route) => {
-      diagnoseCalls += 1;
-      await route.continue();
-    });
+    await trackDiagnoseFetches(page);
 
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
     await submitAddressNavigation(page, "https://example.com/");
 
-    await expect.poll(() => diagnoseCalls).toBe(0);
+    await expect.poll(() => readDiagnoseFetchCalls(page)).toBe(0);
   });
 
   test("more menu details shows readonly frontend status", async ({ page }) => {
-    let diagnoseCalls = 0;
-    await page.route("**/api/proxy/diagnose**", async (route) => {
-      diagnoseCalls += 1;
-      await route.continue();
-    });
+    await trackDiagnoseFetches(page);
 
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
@@ -499,15 +531,11 @@ test.describe("compatibility smoke", () => {
 
     await page.getByRole("button", { name: "返回更多菜单" }).click();
     await expect(page.getByRole("menuitem", { name: "历史记录" })).toBeVisible();
-    await expect.poll(() => diagnoseCalls).toBe(0);
+    await expect.poll(() => readDiagnoseFetchCalls(page)).toBe(0);
   });
 
   test("compat_preflight opt-in calls diagnose", async ({ page }) => {
-    let diagnoseCalls = 0;
-    await page.route("**/api/proxy/diagnose**", async (route) => {
-      diagnoseCalls += 1;
-      await route.continue();
-    });
+    await trackDiagnoseFetches(page);
 
     await page.goto("/auth/dev-login");
     await page.waitForURL("/", { timeout: 10_000 });
@@ -518,38 +546,27 @@ test.describe("compatibility smoke", () => {
       timeout: 10_000
     });
 
-    await expect.poll(() => diagnoseCalls).toBeGreaterThan(0);
+    await expect.poll(() => readDiagnoseFetchCalls(page)).toBeGreaterThan(0);
   });
 
   test("challenge overlay lets the user try manual verification in proxy", async ({ page }) => {
-    let diagnoseCalls = 0;
-    await page.route("**/api/proxy/diagnose**", async (route) => {
-      const requestUrl = new URL(route.request().url());
-      const target = requestUrl.searchParams.get("url") || "";
-      if (!target.includes("example.com")) {
-        await route.continue();
-        return;
+    await trackDiagnoseFetches(page, {
+      targetIncludes: "example.com",
+      body: {
+        ok: true,
+        url: "https://example.com/",
+        finalUrl: "https://example.com/challenge",
+        stage: "risk",
+        preflightStatus: 403,
+        risks: [
+          {
+            code: "hcaptcha_challenge",
+            message:
+              "目标站点正在使用 hCaptcha 人机验证，代理内无法保证完成验证"
+          }
+        ],
+        suggestedAction: "open_direct"
       }
-
-      diagnoseCalls += 1;
-      await route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          url: "https://example.com/",
-          finalUrl: "https://example.com/challenge",
-          stage: "risk",
-          preflightStatus: 403,
-          risks: [
-            {
-              code: "hcaptcha_challenge",
-              message:
-                "目标站点正在使用 hCaptcha 人机验证，代理内无法保证完成验证"
-            }
-          ],
-          suggestedAction: "open_direct"
-        })
-      });
     });
 
     await page.goto("/auth/dev-login");
@@ -562,7 +579,7 @@ test.describe("compatibility smoke", () => {
       "需要目标站点验证",
       { timeout: 10_000 }
     );
-    expect(diagnoseCalls).toBe(1);
+    expect(await readDiagnoseFetchCalls(page)).toBe(1);
     await expect(page.getByRole("link", { name: "直接打开" })).toBeVisible();
     await page.getByRole("button", { name: "在代理内尝试" }).click();
 
@@ -571,7 +588,7 @@ test.describe("compatibility smoke", () => {
       timeout: 8_000
     });
     await page.waitForTimeout(500);
-    expect(diagnoseCalls).toBe(1);
+    expect(await readDiagnoseFetchCalls(page)).toBe(1);
   });
 
   test("preflight returns diagnostics field", async ({ page }) => {

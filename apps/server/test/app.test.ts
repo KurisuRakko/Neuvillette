@@ -306,6 +306,9 @@ describe("app auth boundary", () => {
     expect(worker.body).toContain("Response.redirect(createShellRedirectUrl");
     expect(worker.body).toContain("addProxyDocumentIsolationHeaders");
     expect(worker.body).toContain("Cross-Origin-Embedder-Policy");
+    expect(worker.body).toContain(
+      "neuvillette-static-scramjet-2-0-67-alpha-2-controller-0-0-14"
+    );
     expect(worker.headers["cache-control"]).toBe("no-store");
 
     const scramjet = await app.inject({

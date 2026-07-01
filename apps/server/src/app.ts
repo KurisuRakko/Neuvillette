@@ -51,6 +51,7 @@ import {
 import { buildScramjetServiceWorker } from "./scramjetWorker.js";
 import {
   bareTransportStaticPath,
+  proxyRuntimeVersions,
   scramjetControllerStaticPath,
   scramjetStaticPath
 } from "./staticPaths.js";
@@ -613,7 +614,10 @@ export async function buildApp(
   });
 
   // 在启动时构建 SW 脚本，注入当前路径配置
-  const swScript = buildScramjetServiceWorker(config.paths);
+  const swScript = buildScramjetServiceWorker(
+    config.paths,
+    proxyRuntimeVersions()
+  );
 
   app.get(swPath, { preHandler: requireUser }, async (_request, reply) => {
     reply
