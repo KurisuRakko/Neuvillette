@@ -306,6 +306,12 @@ describe("app auth boundary", () => {
     expect(worker.body).toContain("Response.redirect(createShellRedirectUrl");
     expect(worker.body).toContain("addProxyDocumentIsolationHeaders");
     expect(worker.body).toContain("Cross-Origin-Embedder-Policy");
+    expect(worker.body).toContain("normalizeMalformedProxyResource");
+    expect(worker.body).toContain("readMalformedProxyRelativePath");
+    expect(worker.body).toContain("isScramjetVirtualWasmRequest");
+    expect(worker.body).toContain("scramjet.wasm.js");
+    expect(worker.body).toContain("createProxyNoContentResponse");
+    expect(worker.body).toContain("eventWithRequest(event, normalized)");
     expect(worker.body).toContain(
       "neuvillette-static-scramjet-2-0-67-alpha-2-controller-0-0-14"
     );
@@ -328,6 +334,9 @@ describe("app auth boundary", () => {
     });
     expect(controller.statusCode).toBe(200);
     expect(controller.body).toContain("$scramjetController");
+    expect(controller.body).not.toContain(
+      "timed out waiting for set cookie response"
+    );
     expect(controller.headers["cache-control"]).toBe("private, must-revalidate");
 
     const transportToken = await app.inject({
