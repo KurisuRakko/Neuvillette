@@ -9,3 +9,4 @@ coverage/
 *.tgz
 pnpm-debug.log*
 test-results/
+tools/site-analyzer/output/compatibility-report.json

@@ -17,6 +17,7 @@ export function buildScramjetServiceWorker(
 importScripts("${paths.controllerPrefix}controller.sw.js");
 
 const shellTargetParam = "url";
+const scramjetVirtualWasmPath = "scramjet.wasm.js";
 
 function parseHttpTargetUrl(value) {
   const trimmed = typeof value === "string" ? value.trim() : "";
@@ -70,6 +71,139 @@ function readProxyPathTarget(pathname) {
   }
 
   return null;
+}
+
+function readProxyFramePrefix(pathname) {
+  if (!pathname.startsWith("/proxy/")) return null;
+  const parts = pathname.split("/");
+  if (parts.length < 5 || parts[1] !== "proxy" || !parts[2] || !parts[3]) {
+    return null;
+  }
+  return "/" + parts.slice(1, 4).join("/") + "/";
+}
+
+function isScramjetVirtualWasmRequest(pathname) {
+  const prefix = readProxyFramePrefix(pathname);
+  return prefix ? pathname === prefix + scramjetVirtualWasmPath : false;
+}
+
+function readMalformedProxyRelativePath(url) {
+  if (readProxyPathTarget(url.pathname)) return null;
+  // Scramjet 自己的虚拟 WASM loader 由 controller 返回，不能当目标站相对资源改写。
+  if (isScramjetVirtualWasmRequest(url.pathname)) return null;
+
+  const prefix = readProxyFramePrefix(url.pathname);
+  if (!prefix) return null;
+
+  const rawRemainder = url.pathname.slice(prefix.length);
+  if (!rawRemainder) return null;
+
+  let relativePath = rawRemainder;
+  try {
+    relativePath = decodeURIComponent(rawRemainder);
+  } catch {
+    relativePath = rawRemainder;
+  }
+
+  const normalized = relativePath.trim();
+  if (
+    !normalized ||
+    /^[a-z][a-z0-9+.-]*:/i.test(normalized) ||
+    normalized.startsWith("//")
+  ) {
+    return null;
+  }
+
+  return normalized + url.search;
+}
+
+function readShellTargetFromUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== self.location.origin) return null;
+    const target = url.searchParams.get(shellTargetParam);
+    return parseHttpTargetUrl(target);
+  } catch {
+    return null;
+  }
+}
+
+function readTargetFromClientLikeUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== self.location.origin) return null;
+    return readProxyPathTarget(url.pathname) || readShellTargetFromUrl(value);
+  } catch {
+    return null;
+  }
+}
+
+async function readMalformedProxyBaseTarget(event, request) {
+  const referrerTarget = readTargetFromClientLikeUrl(request.referrer);
+  if (referrerTarget) return referrerTarget;
+
+  const clientId = event.clientId || event.resultingClientId;
+  if (!clientId) return null;
+
+  const client = await self.clients.get(clientId).catch(() => null);
+  return client ? readTargetFromClientLikeUrl(client.url) : null;
+}
+
+function isProxySubresourceRequest(request) {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  if (request.mode === "navigate") return false;
+  const destination = request.destination || "";
+  return destination !== "document" && destination !== "iframe";
+}
+
+function createProxyNoContentResponse() {
+  return new Response("", {
+    status: 204,
+    statusText: "No Content",
+    headers: {
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
+function eventWithRequest(event, request) {
+  return new Proxy(event, {
+    get(target, prop) {
+      if (prop === "request") return request;
+      return target[prop];
+    }
+  });
+}
+
+async function normalizeMalformedProxyResource(event, request, url) {
+  if (!isProxySubresourceRequest(request)) return null;
+
+  const relativePath = readMalformedProxyRelativePath(url);
+  if (!relativePath) return null;
+
+  const proxyFramePrefix = readProxyFramePrefix(url.pathname);
+  const baseTarget = await readMalformedProxyBaseTarget(event, request);
+  if (!proxyFramePrefix || !baseTarget) {
+    return createProxyNoContentResponse();
+  }
+
+  try {
+    const absoluteTarget = new URL(relativePath, baseTarget);
+    if (
+      absoluteTarget.protocol !== "http:" &&
+      absoluteTarget.protocol !== "https:"
+    ) {
+      return createProxyNoContentResponse();
+    }
+
+    const proxyUrl = new URL(
+      proxyFramePrefix + encodeURIComponent(absoluteTarget.href),
+      self.location.origin
+    );
+    return new Request(proxyUrl.href, request);
+  } catch {
+    return createProxyNoContentResponse();
+  }
 }
 
 function isTopLevelProxyDocumentNavigation(event, request, url) {
@@ -205,8 +339,16 @@ self.addEventListener("fetch", (event) => {
   // 代理源内的 /proxy/ 前缀请求由 Scramjet controller 处理
   if ($scramjetController.shouldRoute(event)) {
     event.respondWith(
-      $scramjetController
-        .route(event)
+      (async () => {
+        const normalized = await normalizeMalformedProxyResource(event, request, url);
+        if (normalized instanceof Response) return normalized;
+
+        const routeEvent = normalized
+          ? eventWithRequest(event, normalized)
+          : event;
+
+        return $scramjetController.route(routeEvent);
+      })()
         .then((response) => addProxyDocumentIsolationHeaders(response, request))
         .catch((error) => {
           console.error("[Neuvillette] SW route failed:", error);
